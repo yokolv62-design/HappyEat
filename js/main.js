@@ -520,6 +520,11 @@ function startSession() {
   clearPendingArmedSauceTimer();
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopColaLoop();
+  audio.stopDishAmbience();
+  audio.setBgmMode("table");
+  audio.stopSlurp();
   state = createInitialState();
   engine.resetVisuals();
   colaRingEl.style.setProperty("--p", "0");
@@ -718,21 +723,25 @@ function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, a
 
   state.score += totalGain + (biteRes.justCleared ? 320 : 0);
 
-  // Play exact jq dish-linked ASMR audio!
+  // Play dish-matched seamless real-recording ASMR eating audio (Tanghulu preserves crystal crack!)
   if (!skipAudio) {
     if (dish.soundType === "crystal") {
       audio.playCrystalCrack(biteRes.bitesOnDish - 1, biteRes.justCleared);
     } else if (dish.soundType === "skewer") {
       audio.playSkewerStrip(state.combo, isPerfect, isFever);
-      if (biteRes.skewerExposed) setTimeout(() => audio.playSkewerClink(), 130);
+      if (biteRes.skewerExposed) setTimeout(() => audio.playSkewerClink(), 160);
+    } else if (dish.soundType === "juicy") {
+      audio.playJuicyBite(state.combo, isPerfect, isFever);
+    } else if (dish.soundType === "chewy") {
+      audio.playChewyBite(state.combo, isPerfect, isFever);
     } else if (dish.soundType === "slurp") {
-      // Opening golden-arc big bite gets crisp juicy crunch punch; tap fallback also crunches lightly
-      if (isPerfect || !state.holdingDish) audio.playCrunch(state.combo, isPerfect, isFever);
+      // Opening golden-arc big bite gets crisp juicy bite accent; tap fallback also bites lightly
+      if (isPerfect || !state.holdingDish) audio.playJuicyBite(state.combo, isPerfect, isFever);
     } else {
       audio.playCrunch(state.combo, isPerfect, isFever);
     }
   } else if (biteRes.skewerExposed) {
-    setTimeout(() => audio.playSkewerClink(), 130);
+    setTimeout(() => audio.playSkewerClink(), 160);
   }
 
   if (isPerfect) {
@@ -760,6 +769,9 @@ function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, a
 
 function handleSingleDishCleared(biteRes) {
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
+  audio.setBgmMode("table");
   state.holdingDish = false;
   state.holdPointerId = null;
   engine.isHoldingStretch = false;
@@ -793,6 +805,9 @@ function handleSingleDishCleared(biteRes) {
 function handleAllCleared(biteRes) {
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
+  audio.setBgmMode("table");
   const dishState = engine.getDishState(biteRes.dishIndex);
   state.phase = "ended";
   state.feverLeft = 0;
@@ -844,6 +859,9 @@ function returnFromCloseup() {
   clearPendingArmedSauceTimer();
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
+  audio.setBgmMode("table");
   state.clearedOverlay = null;
   state.activeSauceId = null;
   state.activeSauceMult = 1;
@@ -864,6 +882,11 @@ function enterDishCloseup(dishIndex) {
   if (!entered) return false;
 
   audio.playCameraZoom(true);
+  const enteredDish = sessionDishes[dishIndex];
+  if (enteredDish) {
+    audio.startDishAmbience(enteredDish.id, Boolean(enteredDish.isCold));
+  }
+  audio.setBgmMode("closeup");
   const dsEntered = engine.getDishState(dishIndex);
   if (dsEntered?.appliedSauces?.length > 0) {
     const lastId = dsEntered.appliedSauces[dsEntered.appliedSauces.length - 1];
@@ -1048,6 +1071,7 @@ canvas.addEventListener("pointerdown", (e) => {
         state.lastStretchTick = 0;
         engine.isHoldingStretch = true;
         engine.stretchProgress = 0;
+        audio.startStretch();
       }
       syncUi();
       return;
@@ -1190,6 +1214,9 @@ window.addEventListener("pointercancel", releaseColaHold);
 function openTimeoutModal() {
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
+  audio.setBgmMode("table");
   state.phase = "timeout_prompt";
   state.holdingDish = false;
   state.holdPointerId = null;
@@ -1611,16 +1638,13 @@ function tick(now) {
       engine.heat = state.heat;
     }
 
-    // Active Hold: Cold Noodle / Pizza Cheese Stretch (relaxed pace)
+    // Active Hold: Cold Noodle / Pizza Cheese Stretch (continuous silky elastic swell)
     const activeDish = engine.cameraMode === "closeup" && engine.activeDishIndex >= 0 ? sessionDishes[engine.activeDishIndex] : null;
     if (state.holdingDish && activeDish?.mode === "stretch" && !state.clearedOverlay) {
       const stretchSpeed = 0.56;
       state.stretchProg = Math.min(1, state.stretchProg + dt * stretchSpeed);
       engine.stretchProgress = state.stretchProg;
-      if (state.stretchProg - state.lastStretchTick >= 0.24) {
-        state.lastStretchTick = state.stretchProg;
-        audio.playStretchTick(state.stretchProg);
-      }
+      audio.updateStretch(state.stretchProg);
       if (state.stretchProg >= 1) {
         releaseDishHold(null);
       }
@@ -1675,6 +1699,9 @@ function tick(now) {
 function pauseLoop() {
   isPausedByVisibility = true;
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
+  audio.pauseBgm();
   if (rafId) {
     cancelAnimationFrame(rafId);
     rafId = null;
@@ -1685,6 +1712,7 @@ function resumeLoop() {
   if (!isPausedByVisibility) return;
   isPausedByVisibility = false;
   lastFrameTime = 0;
+  audio.resumeBgm();
   rafId = requestAnimationFrame(tick);
 }
 

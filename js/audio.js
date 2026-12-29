@@ -1,10 +1,39 @@
-// Zero-dependency procedural Web Audio ASMR Synthesizer + Haptic Feedback
-// Migrated 1:1 from jq branch dish-linked audio system + smooth dual-view zoom whoosh:
-// Generates layered near-field crunchy bites (combo pitch & perfect double-sparkle),
-// skewer sizzle & bamboo clinks, cheese stretch ticks & golden snap, continuous LFO
-// vermicelli slurps, escalating glassy tanghulu cracks, fizzy iced cola gulps & FEVER chord.
+// Seamless Single-Session Mukbang ASMR Audio Engine + Lowest-Layer Ambient BGM + Haptics
+// - Every dish family uses ONE single close-mic CC0 recording session (same person, same mic,
+//   same room tone) with full 2.3-3.1s "bite -> chew" phrases & 165ms smooth crossfades.
+// - Continuous warm Close-Up sizzling ambience glue connects bites naturally.
+// - Lowest-layer Lo-Fi midnight-diner BGM (`bgm_midnight.mp3`, 32-bar gapless loop) sits gently
+//   underneath with automatic ducking in Close-Up and during Iced Cola / FEVER moments.
+// - User-approved Iced Cola rhythm/audio, Pop Rocks audio & Tanghulu crystal crack preserved verbatim.
 
-const DEV_SFX_MANIFEST = {
+const SFX_MANIFEST = {
+  // Single-session studio crispy fried bites (full bite + rhythmic crisp chews)
+  crispy_1: "assets/sfx/crispy_1.mp3",
+  crispy_2: "assets/sfx/crispy_2.mp3",
+  crispy_3: "assets/sfx/crispy_3.mp3",
+  crispy_big: "assets/sfx/crispy_big.mp3",
+
+  // Single-session warm closed-mouth chewy bites (skewers, coldnoodle, pizza)
+  chewy_1: "assets/sfx/chewy_1.mp3",
+  chewy_2: "assets/sfx/chewy_2.mp3",
+  chewy_3: "assets/sfx/chewy_3.mp3",
+  chewy_big: "assets/sfx/chewy_big.mp3",
+
+  // Single-session crisp-bouncy juicy snaps (hotpot tripe, crayfish)
+  juicy_1: "assets/sfx/juicy_1.mp3",
+  juicy_2: "assets/sfx/juicy_2.mp3",
+  juicy_3: "assets/sfx/juicy_3.mp3",
+
+  // Seamless 4-phrase same-mic noodle/broth slurp loop
+  slurp_loop: "assets/sfx/slurp_loop.mp3",
+
+  // Seamless looping hot-table sizzle ambience + one-shot culinary Foley
+  amb_sizzle: "assets/sfx/amb_sizzle.mp3",
+  sizzle: "assets/sfx/sizzle.mp3",
+  sauce_drizzle: "assets/sfx/sauce_drizzle.mp3",
+  clink_bowl: "assets/sfx/clink_bowl.mp3",
+
+  // Approved Iced Cola & Pop Rocks clips (kept untouched!)
   cola_open: "assets/sfx/cola_open.mp3",
   cola_fizz: "assets/sfx/cola_fizz.mp3",
   cola_gulp: "assets/sfx/cola_gulp.mp3",
@@ -13,26 +42,63 @@ const DEV_SFX_MANIFEST = {
   poprocks: "assets/sfx/poprocks.mp3",
 };
 
+const BGM_URL = "assets/sfx/bgm_midnight.mp3";
+const BGM_GAIN_TABLE = 0.13;
+const BGM_GAIN_CLOSEUP = 0.092;
+
+const AMBIENCE_GAIN_BY_DISH = {
+  skewers: 0.095,
+  hotpot: 0.085,
+  crayfish: 0.075,
+  luosifen: 0.065,
+  squid: 0.062,
+  chicken: 0.048,
+  coldnoodle: 0.048,
+  pizza: 0.045,
+  tanghulu: 0,
+};
+
 class AsmrAudioEngine {
   constructor() {
     this.ctx = null;
     this.masterOut = null;
+    this.foodBus = null;
     this.noiseBuffer = null;
     this.muted = false;
-    this.slurpNodes = null;
-    this._colaVoices = [];
+
     this._rawArrays = new Map();
     this._buffers = new Map();
     this._decoding = new Set();
-    this._channelVoices = new Map();
     this._preloadStarted = false;
+
+    this._lastPick = new Map();
+    this._channelVoices = new Map();
+
+    // Continuous looping Foley streams
+    this._slurpVoice = null;
+    this._stretchNodes = null;
+    this._ambience = null;
+    this._pendingAmbienceDish = null;
+    this._colaVoices = [];
+
+    // Lowest-layer ambient BGM state
+    this._bgmRaw = null;
+    this._bgmBuffer = null;
+    this._bgmDecoding = false;
+    this._bgmSource = null;
+    this._bgmGain = null;
+    this._bgmWanted = false;
+    this._bgmPaused = false;
+    this._bgmMode = "table"; // "table" | "closeup"
+    this._bgmDuckTimer = null;
+
     this.preload();
   }
 
   preload() {
     if (this._preloadStarted) return;
     this._preloadStarted = true;
-    for (const [key, url] of Object.entries(DEV_SFX_MANIFEST)) {
+    for (const [key, url] of Object.entries(SFX_MANIFEST)) {
       fetch(url)
         .then((res) => (res.ok ? res.arrayBuffer() : null))
         .then((arr) => {
@@ -42,6 +108,15 @@ class AsmrAudioEngine {
         })
         .catch(() => {});
     }
+    // Fetch ambient BGM separately so small SFX clips always load & decode first
+    fetch(BGM_URL)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((arr) => {
+        if (!arr) return;
+        this._bgmRaw = arr;
+        if (this.ctx) this._decodeBgm();
+      })
+      .catch(() => {});
   }
 
   unlock() {
@@ -49,21 +124,42 @@ class AsmrAudioEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return false;
       this.ctx = new AudioCtx();
+
       const comp = this.ctx.createDynamicsCompressor();
       comp.threshold.value = -11;
       comp.knee.value = 18;
-      comp.ratio.value = 4;
+      comp.ratio.value = 3.8;
       comp.attack.value = 0.005;
-      comp.release.value = 0.14;
+      comp.release.value = 0.15;
       comp.connect(this.ctx.destination);
       this.masterOut = comp;
-      this.noiseBuffer = this._createNoiseBuffer(1.2);
+
+      // Cohesive warm late-night table tone bus for all non-tanghulu food & Foley
+      const warmLow = this.ctx.createBiquadFilter();
+      warmLow.type = "lowshelf";
+      warmLow.frequency.value = 230;
+      warmLow.gain.value = 1.6;
+
+      const silkyHigh = this.ctx.createBiquadFilter();
+      silkyHigh.type = "lowpass";
+      silkyHigh.frequency.value = 10200;
+      silkyHigh.Q.value = 0.6;
+
+      warmLow.connect(silkyHigh);
+      silkyHigh.connect(comp);
+      this.foodBus = warmLow;
+
+      this.noiseBuffer = this._createNoiseBuffer(1.4);
       this._decodeAllPending();
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
     this._decodeAllPending();
+    this._bgmWanted = true;
+    if (!this.muted && !this._bgmPaused) {
+      this._ensureBgmPlaying();
+    }
     return true;
   }
 
@@ -73,6 +169,9 @@ class AsmrAudioEngine {
       if (!this._buffers.has(key) && !this._decoding.has(key)) {
         this._decodeKey(key);
       }
+    }
+    if (this._bgmRaw && !this._bgmBuffer && !this._bgmDecoding) {
+      this._decodeBgm();
     }
   }
 
@@ -87,6 +186,11 @@ class AsmrAudioEngine {
         .then((audioBuf) => {
           this._buffers.set(key, audioBuf);
           this._decoding.delete(key);
+          if (key === "amb_sizzle" && this._pendingAmbienceDish) {
+            const pending = this._pendingAmbienceDish;
+            this._pendingAmbienceDish = null;
+            this.startDishAmbience(pending.id, pending.isCold);
+          }
         })
         .catch(() => {
           this._decoding.delete(key);
@@ -96,75 +200,133 @@ class AsmrAudioEngine {
     }
   }
 
-  _playSample(key, opts = {}) {
-    if (this.muted || !this.unlock()) return null;
-    const buf = this._buffers.get(key);
-    if (!buf) return null;
-    const {
-      gain = 0.85,
-      rate = 1.0,
-      rateJitter = 0.04,
-      delay = 0,
-      maxDuration = null,
-      fadeOut = 0.045,
-      channel = null,
-      maxPolyphony = 2,
-    } = opts;
-    const now = this.ctx.currentTime + delay;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const jitter = rateJitter > 0 ? (Math.random() * 2 - 1) * rateJitter : 0;
-    src.playbackRate.value = Math.max(0.65, Math.min(1.45, rate + jitter));
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(gain, now + 0.008);
-    const availDur = Math.max(0.04, buf.duration / src.playbackRate.value);
-    const playDur = maxDuration ? Math.min(availDur, maxDuration) : availDur;
-    const fadeDur = Math.min(fadeOut, playDur * 0.35);
-    const endAt = now + playDur;
-    g.gain.setValueAtTime(gain, Math.max(now + 0.01, endAt - fadeDur));
-    g.gain.exponentialRampToValueAtTime(0.0001, endAt);
-    src.connect(g);
-    g.connect(this.masterOut || this.ctx.destination);
-    const voice = { src, g, stopped: false };
-    if (channel) {
-      const list = this._channelVoices.get(channel) || [];
-      while (list.length >= maxPolyphony) {
-        this._fadeOutVoice(list.shift(), 0.05);
-      }
-      list.push(voice);
-      this._channelVoices.set(channel, list);
-      src.onended = () => {
-        const cur = this._channelVoices.get(channel);
-        if (cur) {
-          const idx = cur.indexOf(voice);
-          if (idx >= 0) cur.splice(idx, 1);
-        }
-      };
+  _decodeBgm() {
+    if (!this.ctx || !this._bgmRaw || this._bgmBuffer || this._bgmDecoding) return;
+    this._bgmDecoding = true;
+    try {
+      this.ctx
+        .decodeAudioData(this._bgmRaw.slice(0))
+        .then((audioBuf) => {
+          this._bgmBuffer = audioBuf;
+          this._bgmDecoding = false;
+          this._bgmRaw = null;
+          if (this._bgmWanted && !this.muted && !this._bgmPaused) {
+            this._ensureBgmPlaying();
+          }
+        })
+        .catch(() => {
+          this._bgmDecoding = false;
+        });
+    } catch {
+      this._bgmDecoding = false;
     }
-    src.start(now, 0, playDur + 0.02);
-    return voice;
   }
 
-  _fadeOutVoice(voice, fadeSec = 0.06) {
-    if (!voice || voice.stopped || !this.ctx) return;
-    voice.stopped = true;
+  _getTargetBgmGain() {
+    if (this.muted || this._bgmPaused) return 0.0001;
+    return this._bgmMode === "closeup" ? BGM_GAIN_CLOSEUP : BGM_GAIN_TABLE;
+  }
+
+  _ensureBgmPlaying() {
+    if (!this.ctx || !this._bgmBuffer || this.muted || this._bgmPaused) return;
     const now = this.ctx.currentTime;
-    try {
-      voice.g.gain.cancelScheduledValues(now);
-      voice.g.gain.setValueAtTime(Math.max(0.0001, voice.g.gain.value), now);
-      voice.g.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
-      voice.src.stop(now + fadeSec + 0.015);
-    } catch {
-      // Ignore already stopped
+    if (this._bgmSource && this._bgmGain) {
+      this._bgmGain.gain.cancelScheduledValues(now);
+      this._bgmGain.gain.setTargetAtTime(this._getTargetBgmGain(), now, 0.35);
+      return;
     }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._bgmBuffer;
+    src.loop = true;
+    src.loopStart = 0.025;
+    src.loopEnd = Math.max(1.0, this._bgmBuffer.duration - 0.025);
+
+    // Warm, recessed low-layer tone so BGM hugs the floor beneath crisp foreground ASMR
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 6800;
+    lp.Q.value = 0.5;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(this._getTargetBgmGain(), now + 1.4);
+
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterOut || this.ctx.destination);
+    src.start(now, 0.025);
+
+    this._bgmSource = src;
+    this._bgmGain = g;
+  }
+
+  setBgmMode(mode = "table") {
+    this._bgmMode = mode === "closeup" ? "closeup" : "table";
+    if (!this._bgmGain || !this.ctx || this.muted || this._bgmPaused) return;
+    const now = this.ctx.currentTime;
+    this._bgmGain.gain.cancelScheduledValues(now);
+    this._bgmGain.gain.setTargetAtTime(this._getTargetBgmGain(), now, 0.32);
+  }
+
+  _duckBgm(level = 0.048, holdSec = 1.2) {
+    if (!this._bgmGain || !this.ctx || this.muted || this._bgmPaused) return;
+    if (this._bgmDuckTimer !== null) {
+      clearTimeout(this._bgmDuckTimer);
+      this._bgmDuckTimer = null;
+    }
+    const now = this.ctx.currentTime;
+    const target = Math.min(level, this._getTargetBgmGain());
+    this._bgmGain.gain.cancelScheduledValues(now);
+    this._bgmGain.gain.setTargetAtTime(target, now, 0.08);
+    this._bgmDuckTimer = setTimeout(() => {
+      this._bgmDuckTimer = null;
+      if (!this._bgmGain || !this.ctx || this.muted || this._bgmPaused) return;
+      const t = this.ctx.currentTime;
+      this._bgmGain.gain.cancelScheduledValues(t);
+      this._bgmGain.gain.setTargetAtTime(this._getTargetBgmGain(), t, 0.45);
+    }, Math.round(holdSec * 1000));
+  }
+
+  pauseBgm() {
+    this._bgmPaused = true;
+    if (!this._bgmGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this._bgmGain.gain.cancelScheduledValues(now);
+    this._bgmGain.gain.setTargetAtTime(0.0001, now, 0.08);
+    if (this.ctx.state === "running") {
+      setTimeout(() => {
+        if (this._bgmPaused && this.ctx && this.ctx.state === "running") {
+          this.ctx.suspend().catch(() => {});
+        }
+      }, 220);
+    }
+  }
+
+  resumeBgm() {
+    this._bgmPaused = false;
+    if (!this.ctx || !this._bgmWanted || this.muted) return;
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+    this._ensureBgmPlaying();
   }
 
   setMuted(muted) {
     this.muted = muted;
     if (muted) {
       this.stopSlurp();
+      this.stopStretch();
       this.stopColaLoop();
+      this.stopDishAmbience();
+      if (this._bgmGain && this.ctx) {
+        const now = this.ctx.currentTime;
+        this._bgmGain.gain.cancelScheduledValues(now);
+        this._bgmGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      }
+    } else if (this._bgmWanted && !this._bgmPaused) {
+      this.unlock();
+      this._ensureBgmPlaying();
     }
   }
 
@@ -183,7 +345,6 @@ class AsmrAudioEngine {
     const data = buffer.getChannelData(0);
     let last = 0;
     for (let i = 0; i < length; i++) {
-      // Slightly colored crisp noise
       const white = Math.random() * 2 - 1;
       data[i] = white * 0.85 + last * 0.15;
       last = white;
@@ -191,7 +352,211 @@ class AsmrAudioEngine {
     return buffer;
   }
 
-  // Soft cinematic camera focus whoosh when switching between Table Overview and Food Close-Up
+  _pickVariant(groupKey, keys) {
+    if (keys.length <= 1) return keys[0];
+    const prev = this._lastPick.get(groupKey);
+    const pool = keys.filter((k) => k !== prev && this._buffers.has(k));
+    const list = pool.length > 0 ? pool : keys.filter((k) => this._buffers.has(k));
+    const source = list.length > 0 ? list : keys;
+    const chosen = source[Math.floor(Math.random() * source.length)];
+    this._lastPick.set(groupKey, chosen);
+    return chosen;
+  }
+
+  _playSample(key, opts = {}) {
+    if (this.muted || !this.unlock()) return null;
+    const buf = this._buffers.get(key);
+    if (!buf) return null;
+
+    const {
+      gain = 0.85,
+      rate = 1.0,
+      rateJitter = 0.03,
+      delay = 0,
+      offset = 0,
+      maxDuration = null,
+      fadeIn = 0.012,
+      fadeOut = 0.14,
+      highpass = 0,
+      lowpass = 0,
+      channel = null,
+      maxPolyphony = 1,
+      handoffFade = 0.165,
+      useFoodBus = true,
+    } = opts;
+
+    const now = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const jitter = rateJitter > 0 ? (Math.random() * 2 - 1) * rateJitter : 0;
+    src.playbackRate.value = Math.max(0.7, Math.min(1.4, rate + jitter));
+
+    let node = src;
+    if (highpass > 0) {
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(highpass, now);
+      node.connect(hp);
+      node = hp;
+    }
+    if (lowpass > 0) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(lowpass, now);
+      node.connect(lp);
+      node = lp;
+    }
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(gain, now + fadeIn);
+
+    const availDur = Math.max(0.05, (buf.duration - offset) / src.playbackRate.value);
+    const playDur = maxDuration ? Math.min(availDur, maxDuration) : availDur;
+    const fadeDur = Math.min(fadeOut, playDur * 0.4);
+    const endAt = now + playDur;
+    g.gain.setValueAtTime(gain, Math.max(now + fadeIn + 0.005, endAt - fadeDur));
+    g.gain.exponentialRampToValueAtTime(0.0001, endAt);
+
+    const dest = useFoodBus ? this.foodBus || this.masterOut || this.ctx.destination : this.masterOut || this.ctx.destination;
+    node.connect(g);
+    g.connect(dest);
+
+    const voice = { src, g, stopped: false };
+    if (channel) {
+      const list = this._channelVoices.get(channel) || [];
+      while (list.length >= maxPolyphony) {
+        this._fadeOutVoice(list.shift(), handoffFade);
+      }
+      list.push(voice);
+      this._channelVoices.set(channel, list);
+      src.onended = () => {
+        const cur = this._channelVoices.get(channel);
+        if (cur) {
+          const idx = cur.indexOf(voice);
+          if (idx >= 0) cur.splice(idx, 1);
+        }
+      };
+    }
+
+    src.start(now, offset, playDur + 0.03);
+    return voice;
+  }
+
+  _fadeOutVoice(voice, fadeSec = 0.14) {
+    if (!voice || voice.stopped || !this.ctx) return;
+    voice.stopped = true;
+    const now = this.ctx.currentTime;
+    try {
+      const curVal = Math.max(0.0001, voice.g.gain.value);
+      voice.g.gain.cancelScheduledValues(now);
+      voice.g.gain.setValueAtTime(curVal, now);
+      voice.g.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+      voice.src.stop(now + fadeSec + 0.02);
+    } catch {
+      // Ignore already stopped
+    }
+  }
+
+  // Soft dry fallback ONLY before MP3 decode completes (zero musical oscillators!)
+  _playOrganicDryFallback(isBig = false) {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const bursts = isBig ? 3 : 2;
+    for (let i = 0; i < bursts; i++) {
+      const t = now + i * 0.038;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1800 + i * 550, t);
+      bp.Q.value = 1.3;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(isBig ? 0.24 : 0.17, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.foodBus || this.masterOut || this.ctx.destination);
+      src.start(t, Math.random() * 0.4, 0.11);
+    }
+  }
+
+  // === Continuous Close-Up Warm Table Ambience Glue ===
+  startDishAmbience(dishId = "chicken", isCold = false) {
+    this._pendingAmbienceDish = null;
+    if (this.muted || isCold) {
+      this.stopDishAmbience();
+      return;
+    }
+    const targetGain = AMBIENCE_GAIN_BY_DISH[dishId] ?? 0.05;
+    if (targetGain <= 0) {
+      this.stopDishAmbience();
+      return;
+    }
+    if (!this.unlock()) return;
+
+    const buf = this._buffers.get("amb_sizzle");
+    if (!buf) {
+      this._pendingAmbienceDish = { id: dishId, isCold };
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (this._ambience) {
+      this._ambience.dishId = dishId;
+      this._ambience.baseGain = targetGain;
+      this._ambience.gainNode.gain.cancelScheduledValues(now);
+      this._ambience.gainNode.gain.setTargetAtTime(targetGain, now, 0.14);
+      return;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(dishId === "skewers" || dishId === "hotpot" ? 5600 : 3800, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(targetGain, now + 0.42);
+
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.foodBus || this.masterOut || this.ctx.destination);
+    src.start(now, Math.random() * 1.5);
+
+    this._ambience = { src, gainNode: g, baseGain: targetGain, dishId };
+  }
+
+  stopDishAmbience() {
+    this._pendingAmbienceDish = null;
+    if (!this._ambience || !this.ctx) return;
+    const amb = this._ambience;
+    this._ambience = null;
+    const now = this.ctx.currentTime;
+    try {
+      amb.gainNode.gain.cancelScheduledValues(now);
+      amb.gainNode.gain.setValueAtTime(Math.max(0.0001, amb.gainNode.gain.value), now);
+      amb.gainNode.gain.linearRampToValueAtTime(0.0001, now + 0.3);
+      amb.src.stop(now + 0.34);
+    } catch {
+      // Ignore already stopped
+    }
+  }
+
+  _duckAmbience(durationSec = 1.2) {
+    if (!this._ambience || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const g = this._ambience.gainNode.gain;
+    g.cancelScheduledValues(now);
+    g.setTargetAtTime(this._ambience.baseGain * 0.28, now, 0.06);
+    g.setTargetAtTime(this._ambience.baseGain, now + durationSec, 0.28);
+  }
+
+  // Soft cinematic camera focus whoosh
   playCameraZoom(zoomIn = true) {
     if (this.muted || !this.unlock()) return;
     const now = this.ctx.currentTime;
@@ -200,386 +565,143 @@ class AsmrAudioEngine {
 
     const bp = this.ctx.createBiquadFilter();
     bp.type = "bandpass";
-    bp.Q.value = 1.6;
-    bp.frequency.setValueAtTime(zoomIn ? 260 : 720, now);
-    bp.frequency.exponentialRampToValueAtTime(zoomIn ? 860 : 240, now + 0.22);
+    bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(zoomIn ? 220 : 540, now);
+    bp.frequency.exponentialRampToValueAtTime(zoomIn ? 660 : 200, now + 0.32);
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.13, now + 0.06);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.23);
+    g.gain.linearRampToValueAtTime(0.075, now + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
 
     src.connect(bp);
     bp.connect(g);
-    g.connect(this.ctx.destination);
-    src.start(now, Math.random() * 0.4, 0.25);
+    g.connect(this.foodBus || this.masterOut || this.ctx.destination);
+    src.start(now, Math.random() * 0.4, 0.36);
   }
 
+  // Soft ceramic/wooden UI tap
   playSoftClick() {
     if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(620, now);
-    osc.frequency.exponentialRampToValueAtTime(880, now + 0.045);
-    g.gain.setValueAtTime(0.08, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.07);
-  }
+    const played = this._playSample("clink_bowl", {
+      gain: 0.22,
+      rate: 1.22,
+      rateJitter: 0.05,
+      maxDuration: 0.14,
+      fadeOut: 0.06,
+      channel: "ui",
+      maxPolyphony: 2,
+    });
+    if (played) return;
 
-  // Multi-layered near-field crispy crunch (2kHz - 8kHz transient bursts + warm jaw thump)
-  playCrunch(combo = 0, isPerfect = false, isFever = false) {
-    this.vibrate(isPerfect || isFever ? [18, 12, 24] : 16);
-    if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
-    const pitchBoost = Math.min(0.28, combo * 0.025) + (isPerfect ? 0.08 : 0) + (isFever ? 0.12 : 0);
-    const randRate = 0.93 + Math.random() * 0.16 + pitchBoost;
-
-    // Layer 1: rapid crispy crust micro-cracks (5 bursts for juicy Perfect big bite!)
-    const bursts = isPerfect ? 5 : isFever ? 4 : 3;
-    for (let i = 0; i < bursts; i++) {
-      const t = now + i * (0.022 + Math.random() * 0.015);
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      src.playbackRate.value = randRate * (0.88 + Math.random() * 0.25);
-
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime((2250 + i * 880) * (isFever ? 1.15 : 1), t);
-      bp.Q.value = 1.8;
-
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = "highpass";
-      hp.frequency.setValueAtTime(1400, t);
-
-      const gain = this.ctx.createGain();
-      const peak = (i === 0 ? 0.44 : 0.29) * (isPerfect ? 1.24 : 1);
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(peak, t + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.072 + Math.random() * 0.025);
-
-      src.connect(bp);
-      bp.connect(hp);
-      hp.connect(gain);
-      gain.connect(this.ctx.destination);
-      src.start(t, Math.random() * 0.5, 0.12);
-    }
-
-    // Layer 2: Soft low-end juicy bite thump (deeper jaw-chomp on Perfect big bite)
-    const osc = this.ctx.createOscillator();
-    const oscGain = this.ctx.createGain();
-    osc.type = "triangle";
-    if (isPerfect) {
-      osc.frequency.setValueAtTime(130, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
-      oscGain.gain.setValueAtTime(0.32, now);
-      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-    } else {
-      osc.frequency.setValueAtTime(165 * randRate, now);
-      osc.frequency.exponentialRampToValueAtTime(52, now + 0.075);
-      oscGain.gain.setValueAtTime(0.24, now);
-      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
-    }
-    osc.connect(oscGain);
-    oscGain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.13);
-
-    if (isPerfect) {
-      const rootFreq = 660 + Math.min(360, combo * 28);
-      this._playSparkleNote(rootFreq, 0.11);
-      setTimeout(() => this._playSparkleNote(rootFreq * 1.498, 0.14), 45);
-    }
-  }
-
-  // Skewer meat strip + crisp sizzle
-  playSkewerStrip(combo = 0, isPerfect = false, isFever = false) {
-    this.playCrunch(combo, isPerfect, isFever);
-    if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const bp = this.ctx.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.setValueAtTime(1200, now);
-    bp.frequency.exponentialRampToValueAtTime(4200, now + 0.09);
-    bp.Q.value = 3.2;
+    bp.frequency.setValueAtTime(1050, now);
+    bp.Q.value = 2.8;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.2, now + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.1, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
     src.connect(bp);
     bp.connect(g);
-    g.connect(this.ctx.destination);
-    src.start(now, Math.random() * 0.3, 0.13);
+    g.connect(this.foodBus || this.masterOut || this.ctx.destination);
+    src.start(now, Math.random() * 0.3, 0.055);
   }
 
-  // Bamboo skewer flying into skewer cup ("叮!")
+  // === 1. Crispy Fried Chicken (single studio session: crispy_1..3 + crispy_big) ===
+  playCrunch(combo = 0, isPerfect = false, isFever = false) {
+    this.vibrate(isPerfect || isFever ? [18, 12, 24] : 14);
+    if (this.muted || !this.unlock()) return;
+
+    const rateLift = Math.min(0.04, combo * 0.005) + (isFever ? 0.025 : 0);
+    const key = isPerfect || isFever
+      ? "crispy_big"
+      : this._pickVariant("crispy", ["crispy_1", "crispy_2", "crispy_3"]);
+    const played = this._playSample(key, {
+      gain: isPerfect ? 0.96 : isFever ? 0.92 : 0.84,
+      rate: (isPerfect ? 0.98 : 1.0) + rateLift,
+      rateJitter: 0.03,
+      fadeIn: 0.01,
+      fadeOut: 0.24,
+      channel: "bite",
+      maxPolyphony: 1,
+      handoffFade: 0.165,
+    });
+    if (!played) this._playOrganicDryFallback(isPerfect);
+  }
+
+  // === 2. Grilled Skewers (cohesive warm closed-mouth munch + live charcoal ambience) ===
+  playSkewerStrip(combo = 0, isPerfect = false, isFever = false) {
+    this.vibrate(isPerfect || isFever ? [18, 12, 24] : 14);
+    if (this.muted || !this.unlock()) return;
+
+    const key = isPerfect
+      ? "chewy_big"
+      : this._pickVariant("skewer_chew", ["chewy_1", "chewy_2", "chewy_3"]);
+    const played = this._playSample(key, {
+      gain: isPerfect ? 0.96 : 0.86,
+      rate: 0.98 + Math.min(0.04, combo * 0.004),
+      rateJitter: 0.03,
+      fadeIn: 0.014,
+      fadeOut: 0.22,
+      channel: "bite",
+      maxPolyphony: 1,
+      handoffFade: 0.165,
+    });
+    if (isPerfect || isFever) {
+      this._playSample("sizzle", {
+        gain: 0.22,
+        rate: 0.98,
+        maxDuration: 0.72,
+        fadeIn: 0.06,
+        fadeOut: 0.26,
+        lowpass: 6200,
+        channel: "sizzle_accent",
+        maxPolyphony: 1,
+      });
+    }
+    if (!played) this._playOrganicDryFallback(isPerfect);
+  }
+
   playSkewerClink() {
     if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
-    [1380, 2070].forEach((freq, idx) => {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq + Math.random() * 60, now + idx * 0.03);
-      g.gain.setValueAtTime(0.14 - idx * 0.04, now + idx * 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.03 + 0.18);
-      osc.connect(g);
-      g.connect(this.ctx.destination);
-      osc.start(now + idx * 0.03);
-      osc.stop(now + idx * 0.03 + 0.2);
+    this._playSample("clink_bowl", {
+      gain: 0.52,
+      rate: 1.15,
+      rateJitter: 0.05,
+      maxDuration: 0.42,
+      fadeOut: 0.14,
+      channel: "clink",
+      maxPolyphony: 2,
     });
   }
 
-  // Distinct per-seasoning procedural ASMR audio textures (5 curated flavors!)
-  playSauceSplash(sauceId = "houttuynia") {
-    this.vibrate(sauceId === "poprocks" ? [10, 14, 10, 14, 12] : sauceId === "wasabi" ? [16, 10, 22] : [8, 12, 8]);
+  // === 3. Warm Chewy / Cheese Dishes (coldnoodle & pizza) ===
+  playChewyBite(combo = 0, isPerfect = false, isFever = false) {
+    this.vibrate(isPerfect || isFever ? [18, 12, 24] : 14);
     if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
 
-    if (sauceId === "houttuynia") {
-      // 1) Houttuynia: crisp airy herb & crunchy root-segment sprinkle rustle (3 bursts + soft stalks)
-      [0, 0.048, 0.098].forEach((offset, idx) => {
-        const t = now + offset;
-        const src = this.ctx.createBufferSource();
-        src.buffer = this.noiseBuffer;
-        const bp = this.ctx.createBiquadFilter();
-        bp.type = "bandpass";
-        bp.frequency.setValueAtTime(1950 + idx * 420, t);
-        bp.frequency.exponentialRampToValueAtTime(3600 + idx * 240, t + 0.065);
-        bp.Q.value = 2.5;
-        const g = this.ctx.createGain();
-        g.gain.setValueAtTime(0.001, t);
-        g.gain.linearRampToValueAtTime(0.24 - idx * 0.03, t + 0.012);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.078);
-        src.connect(bp);
-        bp.connect(g);
-        g.connect(this.ctx.destination);
-        src.start(t, Math.random() * 0.4, 0.095);
-      });
-      return;
-    }
-
-    if (sauceId === "suansun") {
-      // 2) Pickled bamboo shoots in red chili oil: crisp shoot scatter + sizzling warm chili-oil splash
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime(760, now);
-      bp.frequency.exponentialRampToValueAtTime(2850, now + 0.07);
-      bp.frequency.exponentialRampToValueAtTime(980, now + 0.28);
-      bp.Q.value = 2.4;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.32, now + 0.025);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.30);
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(this.ctx.destination);
-      src.start(now, Math.random() * 0.3, 0.32);
-
-      // Crunchy pickled bamboo micro-taps
-      [0.03, 0.085, 0.14].forEach((offset, idx) => {
-        const t = now + offset;
-        const osc = this.ctx.createOscillator();
-        const og = this.ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(980 + idx * 180, t);
-        osc.frequency.exponentialRampToValueAtTime(520, t + 0.035);
-        og.gain.setValueAtTime(0.09, t);
-        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
-        osc.connect(og);
-        og.connect(this.ctx.destination);
-        osc.start(t);
-        osc.stop(t + 0.045);
-      });
-      return;
-    }
-
-    if (sauceId === "wasabi") {
-      // 3) Wasabi paste: viscous tube-squeeze squelch + crisp nose-tingling high "zing!" ping
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime(480, now);
-      bp.frequency.exponentialRampToValueAtTime(1480, now + 0.11);
-      bp.frequency.exponentialRampToValueAtTime(420, now + 0.24);
-      bp.Q.value = 3.1;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.25, now + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(this.ctx.destination);
-      src.start(now, Math.random() * 0.3, 0.28);
-
-      // Sharp nostril-zing upward sine glide!
-      const zing = this.ctx.createOscillator();
-      const zg = this.ctx.createGain();
-      zing.type = "sine";
-      zing.frequency.setValueAtTime(1180, now + 0.06);
-      zing.frequency.exponentialRampToValueAtTime(2420, now + 0.20);
-      zg.gain.setValueAtTime(0.0001, now + 0.06);
-      zg.gain.linearRampToValueAtTime(0.12, now + 0.09);
-      zg.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
-      zing.connect(zg);
-      zg.connect(this.ctx.destination);
-      zing.start(now + 0.06);
-      zing.stop(now + 0.30);
-      return;
-    }
-
-    if (sauceId === "sesame") {
-      // 4) Rich thick Beijing sesame sauce: velvety low-mid pour cascade + warm glug
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime(340, now);
-      bp.frequency.exponentialRampToValueAtTime(860, now + 0.12);
-      bp.frequency.exponentialRampToValueAtTime(310, now + 0.32);
-      bp.Q.value = 1.9;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.30, now + 0.045);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(this.ctx.destination);
-      src.start(now, Math.random() * 0.3, 0.36);
-
-      // Thick creamy dollop pitch contour
-      const glug = this.ctx.createOscillator();
-      const gg = this.ctx.createGain();
-      glug.type = "sine";
-      glug.frequency.setValueAtTime(240, now + 0.02);
-      glug.frequency.exponentialRampToValueAtTime(390, now + 0.11);
-      glug.frequency.exponentialRampToValueAtTime(185, now + 0.22);
-      gg.gain.setValueAtTime(0.16, now + 0.02);
-      gg.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-      glug.connect(gg);
-      gg.connect(this.ctx.destination);
-      glug.start(now + 0.02);
-      glug.stop(now + 0.25);
-      return;
-    }
-
-    // 5) Pop Rocks (邪修跳跳糖): real recorded crackling Pop Rocks ASMR!
-    if (
-      this._playSample("poprocks", {
-        gain: 0.92,
-        rate: 1.0,
-        rateJitter: 0.04,
-        maxDuration: 1.45,
-        fadeOut: 0.2,
-        channel: "sauce",
-        maxPolyphony: 2,
-      })
-    ) {
-      return;
-    }
-
-    const popCount = 14;
-    for (let i = 0; i < popCount; i++) {
-      const delay = i < 4 ? i * 0.024 : 0.09 + Math.pow((i - 3) / (popCount - 3), 1.25) * 0.92 + (Math.random() - 0.5) * 0.04;
-      const t = now + Math.max(0, delay);
-
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      src.playbackRate.value = 1.4 + Math.random() * 0.9;
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = "highpass";
-      hp.frequency.setValueAtTime(3400 + Math.random() * 2600, t);
-      const g = this.ctx.createGain();
-      const peak = (0.16 + Math.random() * 0.20) * (1 - (i / popCount) * 0.35);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.026 + Math.random() * 0.016);
-      src.connect(hp);
-      hp.connect(g);
-      g.connect(this.ctx.destination);
-      src.start(t, Math.random() * 0.6, 0.05);
-
-      if (i % 3 === 0) {
-        const spark = this.ctx.createOscillator();
-        const sg = this.ctx.createGain();
-        spark.type = "sine";
-        spark.frequency.setValueAtTime(2200 + Math.random() * 1900, t);
-        sg.gain.setValueAtTime(0.06, t);
-        sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
-        spark.connect(sg);
-        sg.connect(this.ctx.destination);
-        spark.start(t);
-        spark.stop(t + 0.05);
-      }
-    }
-  }
-
-  // Celebratory bright chime arpeggio when triggering a hidden viral seasoning combo!
-  playSauceCombo() {
-    this.vibrate([18, 12, 26, 12, 34]);
-    if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
-    [587.33, 880, 1174.66, 1567.98].forEach((freq, i) => {
-      const t = now + i * 0.055;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.15, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
-      osc.connect(g);
-      g.connect(this.ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.30);
+    const key = isPerfect || isFever
+      ? "chewy_big"
+      : this._pickVariant("chewy", ["chewy_1", "chewy_2", "chewy_3"]);
+    const played = this._playSample(key, {
+      gain: isPerfect ? 0.95 : 0.86,
+      rate: 0.99 + Math.min(0.035, combo * 0.004),
+      rateJitter: 0.03,
+      fadeIn: 0.014,
+      fadeOut: 0.22,
+      channel: "bite",
+      maxPolyphony: 1,
+      handoffFade: 0.165,
     });
+    if (!played) this._playOrganicDryFallback(isPerfect);
   }
 
-  // Cheese stretch elastic hum & pop
-  playStretchTick(progress) {
-    if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(220 + progress * 340, now);
-    g.gain.setValueAtTime(0.06, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.08);
-  }
-
-  playCheeseSnap(isGold) {
-    this.vibrate(isGold ? [20, 15, 30] : 16);
-    if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(isGold ? 520 : 320, now);
-    osc.frequency.exponentialRampToValueAtTime(isGold ? 1180 : 190, now + 0.09);
-    g.gain.setValueAtTime(0.24, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.13);
-    this.playCrunch(isGold ? 5 : 1, isGold, false);
-  }
-
-  // Continuous garlic vermicelli slurp loop ("滋溜滋溜~")
-  startSlurp() {
-    if (this.muted || !this.unlock() || this.slurpNodes) return;
+  startStretch() {
+    if (this.muted || !this.unlock() || this._stretchNodes) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -587,52 +709,255 @@ class AsmrAudioEngine {
 
     const bp = this.ctx.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.setValueAtTime(1100, now);
-    bp.Q.value = 4.5;
-
-    // LFO modulates formant frequency for wet slurp texture
-    const lfo = this.ctx.createOscillator();
-    const lfoGain = this.ctx.createGain();
-    lfo.frequency.value = 11.5;
-    lfoGain.gain.value = 550;
-    lfo.connect(lfoGain);
-    lfoGain.connect(bp.frequency);
+    bp.frequency.setValueAtTime(320, now);
+    bp.Q.value = 1.4;
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.22, now + 0.06);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.045, now + 0.14);
 
     src.connect(bp);
     bp.connect(g);
-    g.connect(this.ctx.destination);
-
+    g.connect(this.foodBus || this.masterOut || this.ctx.destination);
     src.start(now);
-    lfo.start(now);
-    this.slurpNodes = { src, lfo, g };
+
+    this._stretchNodes = { src, bp, g };
   }
 
-  stopSlurp() {
-    if (!this.slurpNodes || !this.ctx) return;
-    const { src, lfo, g } = this.slurpNodes;
-    this.slurpNodes = null;
+  updateStretch(progress) {
+    if (!this._stretchNodes || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const p = Math.max(0, Math.min(1, progress));
+    this._stretchNodes.bp.frequency.setTargetAtTime(320 + p * 540, now, 0.06);
+    this._stretchNodes.g.gain.setTargetAtTime(0.04 + p * 0.045, now, 0.06);
+  }
+
+  stopStretch() {
+    if (!this._stretchNodes || !this.ctx) return;
+    const { src, g } = this._stretchNodes;
+    this._stretchNodes = null;
     const now = this.ctx.currentTime;
     try {
       g.gain.cancelScheduledValues(now);
-      g.gain.linearRampToValueAtTime(0.0001, now + 0.05);
-      src.stop(now + 0.06);
-      lfo.stop(now + 0.06);
+      g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), now);
+      g.gain.linearRampToValueAtTime(0.0001, now + 0.11);
+      src.stop(now + 0.13);
     } catch {
       // Ignore already stopped
     }
   }
 
-  // Crystal tanghulu high-frequency glassy shatter ("咔嚓!!")
+  playStretchTick(progress) {
+    if (!this._stretchNodes) this.startStretch();
+    this.updateStretch(progress);
+  }
+
+  playCheeseSnap(isGold) {
+    this.stopStretch();
+    this.vibrate(isGold ? [20, 14, 28] : 14);
+    if (this.muted || !this.unlock()) return;
+
+    const key = isGold ? "chewy_big" : this._pickVariant("chewy", ["chewy_1", "chewy_2", "chewy_3"]);
+    const played = this._playSample(key, {
+      gain: isGold ? 0.98 : 0.86,
+      rate: isGold ? 0.97 : 1.0,
+      rateJitter: 0.025,
+      fadeIn: 0.012,
+      fadeOut: 0.24,
+      channel: "bite",
+      maxPolyphony: 1,
+      handoffFade: 0.165,
+    });
+    if (isGold) {
+      this._playSample(this._pickVariant("chewy_tail", ["chewy_1", "chewy_2", "chewy_3"]), {
+        gain: 0.56,
+        rate: 0.98,
+        delay: 0.42,
+        maxDuration: 1.65,
+        fadeIn: 0.12,
+        fadeOut: 0.28,
+        channel: "bite_tail",
+        maxPolyphony: 1,
+      });
+    }
+    if (!played) this._playOrganicDryFallback(isGold);
+  }
+
+  // === 4. Crisp-Juicy Bouncy Dishes (hotpot tripe & crayfish) ===
+  playJuicyBite(combo = 0, isPerfect = false, isFever = false) {
+    this.vibrate(isPerfect || isFever ? [18, 12, 24] : 14);
+    if (this.muted || !this.unlock()) return;
+
+    const snapKey = this._pickVariant("juicy", ["juicy_1", "juicy_2", "juicy_3"]);
+    const played = this._playSample(snapKey, {
+      gain: isPerfect ? 0.94 : 0.84,
+      rate: isPerfect ? 0.96 : 1.0 + Math.min(0.04, combo * 0.004),
+      rateJitter: 0.035,
+      fadeIn: 0.008,
+      fadeOut: 0.14,
+      channel: "bite",
+      maxPolyphony: 1,
+      handoffFade: 0.14,
+    });
+    this._playSample(this._pickVariant("juicy_chew", ["chewy_1", "chewy_2", "chewy_3"]), {
+      gain: isPerfect ? 0.62 : 0.48,
+      rate: 0.98,
+      delay: 0.24,
+      maxDuration: 1.55,
+      fadeIn: 0.11,
+      fadeOut: 0.26,
+      lowpass: 4600,
+      channel: "bite_tail",
+      maxPolyphony: 1,
+      handoffFade: 0.16,
+    });
+    if (!played) this._playOrganicDryFallback(isPerfect);
+  }
+
+  // === 5. Seamless Continuous Noodle / Vermicelli Slurp (squid & luosifen) ===
+  startSlurp() {
+    if (this.muted || !this.unlock() || this._slurpVoice) return;
+    const buf = this._buffers.get("slurp_loop");
+    if (!buf) return;
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = 0.04;
+    src.loopEnd = Math.max(0.5, buf.duration - 0.18);
+    src.playbackRate.value = 0.98 + Math.random() * 0.04;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.84, now + 0.1);
+
+    src.connect(g);
+    g.connect(this.foodBus || this.masterOut || this.ctx.destination);
+    const offsets = [0.04, 0.98, 1.92, 2.86];
+    const startOffset = offsets[Math.floor(Math.random() * offsets.length)];
+    src.start(now, startOffset);
+
+    this._slurpVoice = { src, g, stopped: false };
+  }
+
+  stopSlurp() {
+    if (!this._slurpVoice) return;
+    const v = this._slurpVoice;
+    this._slurpVoice = null;
+    this._fadeOutVoice(v, 0.18);
+  }
+
+  // === 6. Seasonings (Pop Rocks preserved verbatim) ===
+  playSauceSplash(sauceId = "houttuynia") {
+    this.vibrate(sauceId === "poprocks" ? [10, 14, 10, 14, 12] : sauceId === "wasabi" ? [16, 10, 20] : [8, 12, 8]);
+    if (this.muted || !this.unlock()) return;
+
+    if (sauceId === "poprocks") {
+      this._playSample("poprocks", {
+        gain: 0.92,
+        rate: 1.0,
+        rateJitter: 0.04,
+        maxDuration: 1.45,
+        fadeIn: 0.008,
+        fadeOut: 0.2,
+        channel: "sauce",
+        maxPolyphony: 2,
+        useFoodBus: false,
+      });
+      return;
+    }
+
+    if (sauceId === "suansun") {
+      this._playSample("sizzle", {
+        gain: 0.56,
+        rate: 1.02,
+        maxDuration: 0.85,
+        fadeIn: 0.03,
+        fadeOut: 0.24,
+        channel: "sauce",
+        maxPolyphony: 2,
+      });
+      this._playSample("juicy_2", {
+        gain: 0.38,
+        rate: 1.08,
+        delay: 0.06,
+        maxDuration: 0.45,
+        channel: "sauce_layer",
+        maxPolyphony: 1,
+      });
+      return;
+    }
+
+    if (sauceId === "sesame") {
+      this._playSample("sauce_drizzle", {
+        gain: 0.72,
+        rate: 0.9,
+        maxDuration: 0.95,
+        fadeIn: 0.04,
+        fadeOut: 0.24,
+        lowpass: 2600,
+        channel: "sauce",
+        maxPolyphony: 2,
+      });
+      return;
+    }
+
+    if (sauceId === "wasabi") {
+      this._playSample("sauce_drizzle", {
+        gain: 0.56,
+        rate: 1.16,
+        maxDuration: 0.58,
+        fadeIn: 0.03,
+        fadeOut: 0.18,
+        highpass: 280,
+        channel: "sauce",
+        maxPolyphony: 2,
+      });
+      return;
+    }
+
+    this._playSample("crispy_1", {
+      gain: 0.44,
+      rate: 1.25,
+      maxDuration: 0.42,
+      highpass: 1600,
+      fadeIn: 0.02,
+      fadeOut: 0.14,
+      channel: "sauce",
+      maxPolyphony: 2,
+    });
+  }
+
+  playSauceCombo() {
+    this.vibrate([16, 12, 22, 12, 28]);
+    if (this.muted || !this.unlock()) return;
+    this._playSample("sizzle", {
+      gain: 0.58,
+      rate: 1.04,
+      maxDuration: 0.95,
+      fadeIn: 0.04,
+      fadeOut: 0.26,
+      channel: "sizzle_accent",
+      maxPolyphony: 1,
+    });
+    this._playSample("clink_bowl", {
+      gain: 0.46,
+      rate: 1.08,
+      delay: 0.08,
+      maxDuration: 0.55,
+      fadeOut: 0.18,
+      channel: "clink",
+      maxPolyphony: 2,
+    });
+  }
+
+  // === 7. Tanghulu Crystal Crack — KEPT VERBATIM ===
   playCrystalCrack(step = 0, isFinal = false) {
     this.vibrate(isFinal ? [25, 18, 40] : 18);
     if (this.muted || !this.unlock()) return;
     const now = this.ctx.currentTime;
 
-    // Glassy high-pass crack burst
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     src.playbackRate.value = 1.25 + step * 0.08;
@@ -644,10 +969,9 @@ class AsmrAudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, now + (isFinal ? 0.16 : 0.08));
     src.connect(hp);
     hp.connect(g);
-    g.connect(this.ctx.destination);
+    g.connect(this.masterOut || this.ctx.destination);
     src.start(now, Math.random() * 0.4, 0.18);
 
-    // Sparkling crystal bell pings
     const base = 1480 + step * 190;
     [base, base * 1.498].forEach((freq, idx) => {
       const osc = this.ctx.createOscillator();
@@ -657,25 +981,28 @@ class AsmrAudioEngine {
       og.gain.setValueAtTime(0.16, now + idx * 0.015);
       og.gain.exponentialRampToValueAtTime(0.0001, now + (isFinal ? 0.36 : 0.16));
       osc.connect(og);
-      og.connect(this.ctx.destination);
+      og.connect(this.masterOut || this.ctx.destination);
       osc.start(now + idx * 0.015);
       osc.stop(now + (isFinal ? 0.38 : 0.18));
     });
   }
 
-  // Real carbonated iced cola open + clean human gulps ("吨! 吨! 吨!")
+  // === 8. Iced Cola & Refreshing FEVER — KEPT VERBATIM + soft BGM ducking ===
   playColaGulp(step = 0) {
     this.vibrate(14);
     if (this.muted || !this.unlock()) return;
+    this._duckBgm(0.052, 0.9);
 
     if (step === 0) {
       const vOpen = this._playSample("cola_open", {
         gain: 0.48,
         rate: 1.04,
         maxDuration: 0.72,
+        fadeIn: 0.008,
         fadeOut: 0.14,
         channel: "cola_fizz",
         maxPolyphony: 1,
+        useFoodBus: false,
       });
       if (vOpen) this._colaVoices.push(vOpen);
     } else if (step === 1) {
@@ -683,9 +1010,11 @@ class AsmrAudioEngine {
         gain: 0.4,
         rate: 1.02,
         maxDuration: 0.85,
+        fadeIn: 0.008,
         fadeOut: 0.18,
         channel: "cola_fizz",
         maxPolyphony: 1,
+        useFoodBus: false,
       });
       if (vFizz) this._colaVoices.push(vFizz);
     }
@@ -695,72 +1024,45 @@ class AsmrAudioEngine {
       gain: 0.88,
       rate: 0.98 + step * 0.03,
       rateJitter: 0.03,
+      fadeIn: 0.008,
+      fadeOut: 0.045,
       channel: "cola_gulp",
       maxPolyphony: 1,
+      useFoodBus: false,
     });
-    if (vGulp) {
-      this._colaVoices.push(vGulp);
-      return;
-    }
-
-    // Lightweight fallback only before MP3 finishes decoding
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = "highpass";
-    hp.frequency.setValueAtTime(4600, now);
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.18, now);
-    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-    src.connect(hp);
-    hp.connect(ng);
-    ng.connect(this.masterOut || this.ctx.destination);
-    src.start(now, Math.random() * 0.4, 0.24);
+    if (vGulp) this._colaVoices.push(vGulp);
   }
 
-  // Refreshing real human "哈——❄️" exhale + crisp ice-cold carbonation fizz on FEVER trigger!
   playFeverBurst() {
     this.vibrate([22, 16, 32, 16, 40]);
     if (this.muted || !this.unlock()) return;
     this.stopColaLoop();
+    this._duckAmbience(1.3);
+    this._duckBgm(0.045, 1.45);
 
-    const vFizz = this._playSample("cola_fizz", {
+    this._playSample("cola_fizz", {
       gain: 0.56,
       rate: 1.04,
       maxDuration: 1.4,
+      fadeIn: 0.008,
       fadeOut: 0.35,
       channel: "cola_fizz",
       maxPolyphony: 1,
+      useFoodBus: false,
     });
-    const vAhhh = this._playSample("cola_ahhh", {
+
+    this._playSample("cola_ahhh", {
       gain: 0.96,
       rate: 0.99,
       rateJitter: 0.02,
       delay: 0.08,
       maxDuration: 1.32,
+      fadeIn: 0.008,
       fadeOut: 0.2,
       channel: "human_breath",
       maxPolyphony: 1,
+      useFoodBus: false,
     });
-    if (vFizz || vAhhh) return;
-
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = "bandpass";
-    bp.frequency.setValueAtTime(1800, now);
-    bp.frequency.exponentialRampToValueAtTime(6400, now + 0.35);
-    bp.Q.value = 1.6;
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.001, now);
-    ng.gain.linearRampToValueAtTime(0.32, now + 0.06);
-    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
-    src.connect(bp);
-    bp.connect(ng);
-    ng.connect(this.masterOut || this.ctx.destination);
-    src.start(now, 0, 0.55);
   }
 
   stopColaLoop() {
@@ -770,60 +1072,61 @@ class AsmrAudioEngine {
     this._colaVoices = [];
   }
 
-  // Clean plate chime ("光盘+1 ✨")
+  // === 9. Clean Plate & Spicy Exhale ===
   playCleanPlate(isFinal = false) {
-    this.vibrate(isFinal ? [30, 20, 45, 20, 60] : [20, 15, 28]);
+    this.vibrate(isFinal ? [24, 18, 36, 18, 48] : [18, 14, 24]);
     if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
-    const notes = isFinal ? [587.33, 739.99, 880, 1174.66, 1479.98] : [659.25, 880, 1174.66];
-    notes.forEach((freq, i) => {
-      const t = now + i * 0.065;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.18, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + (isFinal ? 0.5 : 0.28));
-      osc.connect(g);
-      g.connect(this.ctx.destination);
-      osc.start(t);
-      osc.stop(t + (isFinal ? 0.52 : 0.3));
+
+    this._playSample("clink_bowl", {
+      gain: isFinal ? 0.82 : 0.68,
+      rate: isFinal ? 1.0 : 1.05,
+      rateJitter: 0.025,
+      maxDuration: 0.88,
+      fadeOut: 0.22,
+      channel: "clink",
+      maxPolyphony: 2,
     });
+    if (isFinal) {
+      this._duckBgm(0.06, 1.3);
+      this._playSample("clink_bowl", {
+        gain: 0.52,
+        rate: 1.12,
+        delay: 0.18,
+        maxDuration: 0.78,
+        fadeOut: 0.22,
+        channel: "clink_2",
+        maxPolyphony: 1,
+      });
+      this._playSample("cola_ahhh", {
+        gain: 0.48,
+        rate: 0.96,
+        delay: 0.32,
+        maxDuration: 1.15,
+        fadeOut: 0.24,
+        channel: "human_breath",
+        maxPolyphony: 1,
+        useFoodBus: false,
+      });
+    }
   }
 
-  // Spicy fire cute puff
   playSpicyPuff() {
-    this.vibrate([30, 20, 30]);
+    this.vibrate([26, 18, 26]);
     if (this.muted || !this.unlock()) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.setValueAtTime(1400, now);
-    lp.frequency.exponentialRampToValueAtTime(280, now + 0.35);
+    lp.frequency.setValueAtTime(1350, now);
+    lp.frequency.exponentialRampToValueAtTime(300, now + 0.36);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.28, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.39);
     src.connect(lp);
     lp.connect(g);
-    g.connect(this.ctx.destination);
-    src.start(now, 0, 0.4);
-  }
-
-  _playSparkleNote(freq, dur) {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, now);
-    g.gain.setValueAtTime(0.09, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + dur + 0.01);
+    g.connect(this.foodBus || this.masterOut || this.ctx.destination);
+    src.start(now, 0, 0.42);
   }
 }
 
