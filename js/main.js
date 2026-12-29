@@ -1309,7 +1309,7 @@ function computeEatingIQ(score, totalBites, clearedCount) {
     clearedCount > 0
       ? 13 * Math.max(0.25, Math.min(1, (14 - totalBites / clearedCount) / 8)) * Math.min(1, clearedCount / 3)
       : Math.min(5, totalBites * 0.45);
-  const iq = Math.max(15, Math.min(100, Math.round(scorePart + perBitePart + pacePart)));
+  const iq = Math.max(6, Math.min(100, Math.round(scorePart + perBitePart + pacePart)));
   let rank = EATING_IQ_RANKS[0];
   for (const item of EATING_IQ_RANKS) {
     if (iq >= item.minIQ) rank = item;
@@ -1327,20 +1327,14 @@ function openResultModal(clearedAll, timeBonus) {
   writeSave(save);
 
   const beatPct = iqRes.iq === 0 ? 12 : Math.min(99, Math.max(35, Math.round(28 + iqRes.iq * 0.71)));
-  const gradeEl = $("#res-iq-grade");
 
   $("#res-heading").textContent = clearedAll ? "✨ 全桌光盘大胜利！" : "📦 温馨打包 · 粒米不浪费";
   $("#res-beat").textContent = `吃商 ${iqRes.iq} 分 · 超过 ${beatPct}% 深夜干饭党`;
   $("#res-iq-score").textContent = String(iqRes.iq);
-  gradeEl.textContent = iqRes.rank.grade;
-  gradeEl.className = `iq-grade grade-${iqRes.rank.grade.toLowerCase()}`;
-  $("#res-iq-fill").style.setProperty("--iq", String(iqRes.iq / 100));
-  $("#res-iq-formula").textContent = `馋哭值 ${finalScore.toLocaleString("zh-CN")} · 咬了 ${engine.totalBites} 口 · 每口均分 ${iqRes.avgPerBite.toLocaleString("zh-CN")}`;
-  $("#res-title-badge").textContent = iqRes.rank.label;
-  $("#res-title-desc").textContent = iqRes.rank.comment;
-  const beforeEl = $("#res-before-visual");
-  if (beforeEl) beforeEl.textContent = `🍽️ 深夜 ${sessionDishes.length} 道硬菜`;
-  $("#res-after-visual").textContent = clearedAll ? "✨ 反光净桌" : "📦 温馨盒装";
+  $("#res-type").textContent = iqRes.rank.type;
+  $("#res-code").textContent = iqRes.rank.code;
+  $("#res-line-1").textContent = iqRes.rank.lines[0];
+  $("#res-line-2").textContent = iqRes.rank.lines[1];
   $("#res-score").textContent = finalScore.toLocaleString("zh-CN");
   $("#res-plates").textContent = `${engine.clearedCount}/${sessionDishes.length} 盘`;
   $("#res-bites").textContent = `${engine.totalBites} 口`;

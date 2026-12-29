@@ -165,27 +165,37 @@
         <p id="res-beat" class="modal-sub">超过 92% 深夜干饭党</p>
       </div>
 
-      <div class="res-title-card res-iq-card" aria-label="吃商综合评分">
-        <div class="iq-top-row">
-          <span class="iq-kicker">🧠 综合吃商评定</span>
-          <span id="res-iq-grade" class="iq-grade">S</span>
+      <div class="res-title-card res-diag-card" aria-label="吃商类型确诊">
+        <div class="diag-top-row">
+          <span class="diag-kicker">你的吃商确诊为</span>
+          <div class="diag-iq-pill">
+            <span class="diag-iq-lbl">吃商</span>
+            <strong id="res-iq-score" class="diag-iq-num">86</strong>
+            <span class="diag-iq-unit">分</span>
+          </div>
         </div>
-        <div class="iq-score-row">
-          <strong id="res-iq-score" class="iq-score">92</strong>
-          <span class="iq-unit">分</span>
-          <span id="res-title-badge" class="res-title-badge">高吃商干饭大师</span>
-        </div>
-        <div class="iq-track" aria-hidden="true">
-          <div id="res-iq-fill" class="iq-fill"></div>
-        </div>
-        <p id="res-iq-formula" class="iq-formula">馋哭值 0 · 咬了 0 口 · 每口均分 0</p>
-        <p id="res-title-desc" class="res-title-desc"></p>
-      </div>
 
-      <div class="compare-strip">
-        <span id="res-before-visual">🍽️ 深夜 6 道硬菜</span>
-        <span aria-hidden="true">➔</span>
-        <span id="res-after-visual">✨ 反光净桌</span>
+        <div class="diag-identity">
+          <strong id="res-type" class="diag-type">老吃家</strong>
+          <span id="res-code" class="diag-code">LOCH</span>
+        </div>
+
+        <div class="diag-lines">
+          <p class="diag-line">
+            <svg class="diag-mark" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="9" fill="#f5bd38" />
+              <path d="M6.2 10.4 Q7.3 8.4 8.4 10.4 M11.6 10.4 Q12.7 8.4 13.8 10.4" fill="none" stroke="#4a2508" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <span id="res-line-1" class="diag-line-text">一口吃出摊主家谱</span>
+          </p>
+          <p class="diag-line">
+            <svg class="diag-mark" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="9" fill="#77bf6d" />
+              <path d="M6.2 10.4 Q7.3 8.4 8.4 10.4 M11.6 10.4 Q12.7 8.4 13.8 10.4" fill="none" stroke="#1f4419" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <span id="res-line-2" class="diag-line-text">连冰可乐都喊你前辈</span>
+          </p>
+        </div>
       </div>
 
       <div class="res-stats">

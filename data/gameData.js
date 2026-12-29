@@ -672,12 +672,66 @@ export const RESULT_TITLES = [
 ];
 
 export const EATING_IQ_RANKS = [
-  { minIQ: 0, grade: "D", label: "云干饭围观党", comment: "光看不下嘴，筷子还没动呢！" },
-  { minIQ: 25, grade: "C", label: "优雅浅尝小猫胃", comment: "斯文小口品鉴，下次试试卡金点大吃一口～" },
-  { minIQ: 55, grade: "B", label: "深夜干饭潜力股", comment: "节奏已经上道，多叠调味+卡点吃商飙升！" },
-  { minIQ: 72, grade: "A", label: "懂吃会炫实战派", comment: "口口扎实不拖沓，这顿夜宵炫得明明白白！" },
-  { minIQ: 86, grade: "S", label: "高吃商干饭大师", comment: "大口暴击配满灵魂蘸料，每一口都是高光！" },
-  { minIQ: 95, grade: "SSS", label: "天选饕餮满级吃商", comment: "少口高分一气呵成，吃播界直接封神！！" },
+  {
+    minIQ: 0,
+    type: "小鸟胃",
+    code: "NIAW",
+    lines: ["靠光合作用续命", "吸口空气都算加餐"],
+  },
+  {
+    minIQ: 20,
+    type: "饭搭子",
+    code: "FADZ",
+    lines: ["嘴在摸鱼，眼已炫完", "用脑电波陪你干杯"],
+  },
+  {
+    minIQ: 30,
+    type: "脆皮馋猫",
+    code: "CUIP",
+    lines: ["意志力比酥皮还脆", "理智当场买了站票"],
+  },
+  {
+    minIQ: 40,
+    type: "碳水脑袋",
+    code: "TANS",
+    lines: ["核磁共振全是芝士", "血糖飙升才算活过"],
+  },
+  {
+    minIQ: 50,
+    type: "夜市主理人",
+    code: "YESH",
+    lines: ["整条街的野生股东", "炭火味是你本命香水"],
+  },
+  {
+    minIQ: 60,
+    type: "邪修吃家",
+    code: "XIEX",
+    lines: ["舌头已签免责协议", "孟婆汤都敢加折耳根"],
+  },
+  {
+    minIQ: 70,
+    type: "炫饭永动机",
+    code: "XUAN",
+    lines: ["下巴自带涡轮增压", "热量根本追不上嘴速"],
+  },
+  {
+    minIQ: 80,
+    type: "老吃家",
+    code: "LOCH",
+    lines: ["一口吃出摊主家谱", "连冰可乐都喊你前辈"],
+  },
+  {
+    minIQ: 90,
+    type: "顶级干饭人",
+    code: "GANF",
+    lines: ["洗碗机见你主动辞职", "盘子亮到能当化妆镜"],
+  },
+  {
+    minIQ: 96,
+    type: "深夜小饕餮",
+    code: "TAOT",
+    lines: ["胃里疑似藏着黑洞", "老板连夜拉来两车货"],
+  },
 ];
 
 export const ORDERABLE_DISHES = [
