@@ -1,119 +1,126 @@
-// 60fps First-Person POV Mukbang Canvas 2D Engine
-// Features: Depth-of-field 5-dish night-market table, offscreen destination-out crescent bites
-// with procedural crispy crust / molten cheese rims, sauce glaze clipping, Bezier cheese pull,
-// continuous vermicelli slurp, flying bamboo skewers & clean-plate tower, icy FEVER wave,
-// comic SFX popups, diner banter bubbles, and bottom-15% POV Taotie Paw / Chef White Glove.
+// 60fps Dual-Camera (Table ↔ Macro Close-Up) Photorealistic Food Biting Engine
+// Pure food-as-hero tactile ASMR renderer:
+//   - Persistent real-time bite state across all 5 dishes (seamless Table ↔ Close-Up sync)
+//   - Sub-10ms dirty-rect 3D cross-section updates via biteRenderer.js
+//   - Continuous 3D glossy drips, elastic cheese/vermicelli pull strands, real-cropped crumb sprites
+//   - Delicate rising warm steam tightly anchored to freshly bitten hot cross-sections (OFF for cold tanghulu)
+//   - Zero legacy cartoon clutter (no paws/gloves, no rhythm line, no banter/SFX popups, no sauce dock)
 
-import { DISHES, SAUCES, GAME_CONFIG } from "../data/gameData.js";
+import { DISHES } from "../data/gameData.js";
+import {
+  WORK_SIZE,
+  SCALE,
+  createDishState,
+  resetDishState,
+  performBiteOnDish,
+  isPointOnRemainingFood,
+  stampOilDroplet,
+} from "./biteRenderer.js";
 
-const LOGICAL_W = 540;
-const LOGICAL_H = 960;
+export const LOGICAL_W = 540;
+export const LOGICAL_H = 960;
 
-// Hero center positioned cleanly inside Douyin safe zone (left of right-15%, above bottom-18%)
-const HERO_X = 248;
-const HERO_Y = 445;
-const HERO_PLATE_R = 166;
-const DISH_DRAW_SIZE = 328;
-
-// Clean-plate & skewer tower spot (upper-right, safely left of Douyin right-15% bar)
-const TOWER_X = 412;
-const TOWER_Y = 278;
+const ZOOM_DURATION = 0.32; // 320ms easeOutCubic Table ↔ Close-Up camera glide
+const DRAG_TAP_THRESHOLD = 16; // <16 logical px = clean single tap bite
+const DRAG_SNAP_DIST = 66;     // >=66 logical px = elastic cheese/noodle tear snap!
+const DRAG_RELEASE_TEAR = 24;  // 24..65px drag release = medium tear bite
 
 function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
-function easeOutBack(t) {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
-}
-
 function easeOutCubic(t) {
-  return 1 - Math.pow(1 - t, 3);
+  const u = 1 - clamp(t, 0, 1);
+  return 1 - u * u * u;
 }
 
 export class FeastEngine {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
+    this.logicalW = LOGICAL_W;
+    this.logicalH = LOGICAL_H;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = LOGICAL_W * this.dpr;
     this.canvas.height = LOGICAL_H * this.dpr;
 
-    // Offscreen canvas for live destructive biting & sauce glaze on current dish
-    this.dishCanvas = document.createElement("canvas");
-    this.dishCanvas.width = 480;
-    this.dishCanvas.height = 480;
-    this.dishCtx = this.dishCanvas.getContext("2d");
-
+    // Asset cache & pre-baked shallow-DoF background copy
     this.images = {};
+    this.bgBlurCanvas = null;
     this.assetsReady = false;
 
-    // Visual state
+    // Persistent 5-dish bite states
+    this.dishStates = [];
+
+    // Camera state (Table Overview ↔ Macro Close-Up)
+    this.cameraMode = "table"; // "table" | "closeup"
+    this.activeDishIndex = -1; // -1 on table, 0..4 when zoomed in or transitioning back
+    this.zoomT = 0;            // 0 = full table, 1 = full closeup
+    this._zoomFrom = 0;
+    this._zoomTo = 0;
+    this._zoomElapsed = ZOOM_DURATION;
+
+    // Readable/Writable gameplay visual mirrors (synced by main.js)
+    this.showSafeZones = false;
+    this.heat = 0;             // 0..100
+    this.feverTimeLeft = 0;    // seconds
+    this.isHoldingCola = false;
+    this.colaDrinkProgress = 0; // 0..1
+    this.clearedCount = 0;
+    this.skewerCount = 0;
+    this.totalBites = 0;
+
+    // 60fps tactile physics & atmosphere state
     this.time = 0;
     this.shakeTime = 0;
+    this.shakeDur = 0.12;
     this.shakeMag = 0;
     this.dishScaleSpring = 1;
     this.dishScaleVel = 0;
-    this.dishSlideT = 1; // 0 -> 1 push-in camera animation
-    this.pawLunge = 0; // 0..1 paw forward chopstick lunge
-    this.pawX = HERO_X + 60;
-    this.pawSkin = "taotie"; // "taotie" | "glove"
-    this.showSafeZones = false;
-
-    // Gameplay visual mirrors
-    this.currentDishIndex = 0;
-    this.clearedCount = 0;
-    this.skewerTowerCount = 0;
-    this.biteIndex = 0;
-    this.slurpProgress = 0; // 0..100 for Dish 4
-    this.heat = 0; // 0..100
-    this.feverTimeLeft = 0;
+    this.dishTugX = 0;
+    this.dishTugY = 0;
     this.feverFlash = 0;
-    this.spicyPuffTime = 0;
-    this.slowMoTime = 0;
-    this.victoryReveal = false;
-    this.packedUpReveal = false;
-    this.packAnimT = 0;
-    this.hasFirstBite = false;
+    this.spicyFlash = 0;
+    this.victoryGlow = 0;
+    this.packUpDim = 0;
 
-    // Hold states
-    this.isHoldingStretch = false;
-    this.stretchProgress = 0; // 0..1
-    this.isHoldingSlurp = false;
-    this.isHoldingCola = false;
-    this.colaDrinkProgress = 0; // 0..1
+    // Interactive finger-drag pull state
+    this._drag = {
+      active: false,
+      dishIndex: -1,
+      startLogX: 0,
+      startLogY: 0,
+      curLogX: 0,
+      curLogY: 0,
+      prevLogX: 0,
+      prevLogY: 0,
+      anchorWorkX: 0,
+      anchorWorkY: 0,
+      maxDist: 0,
+      didSnap: false,
+      strands: [],
+    };
 
-    // Rhythm ring phase (0..1)
-    this.rhythmPhase = 0;
-    this.rhythmActive = false;
-
-    // Effects pools
+    // 60fps particle & steam pools
     this.particles = [];
     this.steamWisps = [];
-    this.sfxPopups = [];
-    this.banters = [];
-    this.flyingProps = [];
-    this.sauceSplashes = [];
-    this.appliedSauces = new Set();
-
-    // Pre-seed ambient steam wisps
-    for (let i = 0; i < 14; i++) {
-      this.steamWisps.push(this._makeSteam(Math.random()));
-    }
+    this._seedSteamWisps();
   }
+
+  // ===========================================================================
+  // Asset Loading & Reset
+  // ===========================================================================
 
   async loadAssets() {
     const entries = [
       ["bg_table", "assets/bg_table.webp"],
       ["prop_cola", "assets/prop_cola.webp"],
-      ["paw_taotie", "assets/paw_taotie.webp"],
-      ...DISHES.map((d) => [d.id, d.asset]),
+      ...DISHES.map((d) => [`dish_${d.id}`, d.asset]),
+      ...DISHES.map((d) => [`inner_${d.id}`, d.innerAsset]),
     ];
 
     await Promise.all(
@@ -131,1438 +138,1646 @@ export class FeastEngine {
           })
       )
     );
+
+    this._bakeSoftBgTable();
+
+    this.dishStates = DISHES.map((dish, idx) => {
+      const dishImg = this.images[`dish_${dish.id}`];
+      const innerImg = this.images[`inner_${dish.id}`];
+      if (!dishImg || !innerImg) return null;
+      return createDishState(dish, idx, dishImg, innerImg);
+    });
+
     this.assetsReady = true;
-    this.prepareDish(0, false);
+    this.resetVisuals();
+  }
+
+  // Pre-bake a downsampled optical shallow-DoF version of bg_table.webp once (0ms blur cost at 60fps!)
+  _bakeSoftBgTable() {
+    const bg = this.images.bg_table;
+    if (!bg) return;
+    const sw = 180;
+    const sh = 320;
+    const c = document.createElement("canvas");
+    c.width = sw;
+    c.height = sh;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    // Match the 1.18x upper-left warm sunlit crop from ui_closeup_mockup.png
+    const zoom = 1.18;
+    const cw = bg.width / zoom;
+    const ch = bg.height / zoom;
+    const cx = (bg.width - cw) * 0.46;
+    const cy = (bg.height - ch) * 0.44;
+    ctx.drawImage(bg, cx, cy, cw, ch, 0, 0, sw, sh);
+    // Second soft resample pass for dreamy macro lens bokeh
+    const c2 = document.createElement("canvas");
+    c2.width = 110;
+    c2.height = 196;
+    const ctx2 = c2.getContext("2d");
+    ctx2.imageSmoothingEnabled = true;
+    ctx2.drawImage(c, 0, 0, 110, 196);
+    ctx.clearRect(0, 0, sw, sh);
+    ctx.drawImage(c2, 0, 0, sw, sh);
+    this.bgBlurCanvas = c;
   }
 
   resetVisuals() {
-    this.currentDishIndex = 0;
-    this.clearedCount = 0;
-    this.skewerTowerCount = 0;
-    this.biteIndex = 0;
-    this.slurpProgress = 0;
+    this.cameraMode = "table";
+    this.activeDishIndex = -1;
+    this.zoomT = 0;
+    this._zoomFrom = 0;
+    this._zoomTo = 0;
+    this._zoomElapsed = ZOOM_DURATION;
+
     this.heat = 0;
     this.feverTimeLeft = 0;
-    this.feverFlash = 0;
-    this.spicyPuffTime = 0;
-    this.slowMoTime = 0;
-    this.victoryReveal = false;
-    this.packedUpReveal = false;
-    this.packAnimT = 0;
-    this.hasFirstBite = false;
-    this.isHoldingStretch = false;
-    this.stretchProgress = 0;
-    this.isHoldingSlurp = false;
     this.isHoldingCola = false;
     this.colaDrinkProgress = 0;
-    this.rhythmActive = false;
-    this.particles = [];
-    this.sfxPopups = [];
-    this.banters = [];
-    this.flyingProps = [];
-    this.sauceSplashes = [];
-    this.appliedSauces.clear();
-    this.prepareDish(0, false);
-  }
+    this.clearedCount = 0;
+    this.skewerCount = 0;
+    this.totalBites = 0;
 
-  setPawSkin(skin) {
-    this.pawSkin = skin === "glove" ? "glove" : "taotie";
-  }
-
-  prepareDish(dishIdx, animateSlide = true) {
-    this.currentDishIndex = dishIdx;
-    this.biteIndex = 0;
-    this.slurpProgress = 0;
-    this.appliedSauces.clear();
-    this.dishSlideT = animateSlide ? 0 : 1;
+    this.shakeTime = 0;
+    this.shakeMag = 0;
     this.dishScaleSpring = 1;
     this.dishScaleVel = 0;
+    this.dishTugX = 0;
+    this.dishTugY = 0;
+    this.feverFlash = 0;
+    this.spicyFlash = 0;
+    this.victoryGlow = 0;
+    this.packUpDim = 0;
+    this._drag.active = false;
+    this._drag.strands = [];
+    this.particles = [];
 
-    const dish = DISHES[dishIdx];
-    const dctx = this.dishCtx;
-    dctx.clearRect(0, 0, 480, 480);
-
-    if (!dish) return;
-    const img = this.images[dish.id];
-    if (img) {
-      const scale = Math.min(420 / img.width, 420 / img.height);
-      const dw = img.width * scale;
-      const dh = img.height * scale;
-      dctx.save();
-      dctx.globalCompositeOperation = "source-over";
-      dctx.drawImage(img, (480 - dw) / 2, (480 - dh) / 2, dw, dh);
-      dctx.restore();
+    for (const ds of this.dishStates) {
+      if (ds) resetDishState(ds);
     }
+    this._seedSteamWisps();
   }
 
-  isInRhythmSweetSpot() {
-    if (!this.rhythmActive) return false;
-    const dist = Math.min(this.rhythmPhase, 1 - this.rhythmPhase);
-    return dist <= GAME_CONFIG.rhythmSweetHalfWidth;
+  // ===========================================================================
+  // Coordinate Mapping & Camera Navigation
+  // ===========================================================================
+
+  getLogicalPoint(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return { x: LOGICAL_W * 0.5, y: LOGICAL_H * 0.5 };
+    return {
+      x: ((clientX - rect.left) / rect.width) * LOGICAL_W,
+      y: ((clientY - rect.top) / rect.height) * LOGICAL_H,
+    };
   }
 
-  // Trigger a visceral bite on the current dish offscreen mask + juice effects
-  performBiteEffect({
-    mode,
-    biteStep,
-    totalBites,
-    isPerfect = false,
-    isFever = false,
-    sfxWord = "咔哧!!",
-    scoreGain = 200,
-    launchSkewer = false,
-    isFinalBerry = false,
-    tapX = HERO_X,
-    tapY = HERO_Y,
-  }) {
-    const dish = DISHES[this.currentDishIndex];
-    if (!dish) return;
+  _getDishTransform(dishIndex) {
+    const dish = DISHES[dishIndex];
+    const tl = dish.tableLayout;
+    const cl = dish.closeupLayout;
 
-    this.hasFirstBite = true;
-    this.biteIndex = biteStep;
-    this.pawLunge = 1.0;
-    this.pawX = clamp(tapX + 45, 160, 390);
-
-    // 2.5D Mouth-Cam lunge + micro-shake
-    this.dishScaleSpring = isFever || isPerfect ? 1.17 : 1.12;
-    this.dishScaleVel = 0;
-    this.shakeTime = isFinalBerry ? 0.28 : isPerfect || isFever ? 0.16 : 0.1;
-    this.shakeMag = isFinalBerry ? 11 : isPerfect || isFever ? 7 : 4.5;
-
-    if (isFinalBerry) {
-      this.slowMoTime = 0.35;
-    }
-
-    // Carve destructive bite on offscreen dish canvas
-    const biteCoord = this._carveDishMask(dish, mode, biteStep, totalBites, isFever);
-
-    // Convert offscreen coord (0..480) to logical stage coord
-    const worldX = HERO_X + ((biteCoord.x - 240) / 480) * DISH_DRAW_SIZE;
-    const worldY = HERO_Y + ((biteCoord.y - 240) / 480) * DISH_DRAW_SIZE;
-
-    // Spawn crunchy crumbs, oil sparkles, molten droplets
-    const count = isFever ? 22 : isPerfect ? 18 : 13;
-    for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 110 + Math.random() * (isFever ? 340 : 250);
-      const isIce = isFever && i % 3 === 0;
-      const isJuice = i % 4 === 0;
-      this.particles.push({
-        x: worldX + (Math.random() - 0.5) * 26,
-        y: worldY + (Math.random() - 0.5) * 26,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 110,
-        gravity: isIce ? 260 : 540,
-        size: isIce ? 5 + Math.random() * 6 : isJuice ? 4 + Math.random() * 5 : 3.5 + Math.random() * 6,
-        color: isIce
-          ? "#a8f0ff"
-          : isJuice
-          ? dish.juiceColor
-          : dish.crumbColors[i % dish.crumbColors.length],
+    if (dishIndex === this.activeDishIndex && this.zoomT > 0.0001) {
+      const t = this.zoomT;
+      const cx = lerp(tl.cx, cl.cx, t) + this.dishTugX * t;
+      const cy = lerp(tl.cy, cl.cy, t) + this.dishTugY * t;
+      const drawSize = lerp(tl.drawSize, cl.drawSize, t) * lerp(1, this.dishScaleSpring, t);
+      const rotDeg = lerp(tl.rotDeg, cl.rotDeg, t);
+      return {
+        cx,
+        cy,
+        drawSize,
+        rotRad: (rotDeg * Math.PI) / 180,
         alpha: 1,
-        life: 0.45 + Math.random() * 0.35,
-        maxLife: 0.8,
-        rot: Math.random() * Math.PI,
-        vrot: (Math.random() - 0.5) * 14,
-        shape: isIce ? "diamond" : isJuice ? "drop" : "crumb",
-      });
+        shadowScale: lerp(0.82, 1.32, t),
+      };
     }
 
-    // Comic SFX Popup ("咔哧!!" / "绝佳咔哧 ×1.5")
-    this.addSfxPopup(
-      sfxWord,
-      worldX + (Math.random() - 0.5) * 44,
-      worldY - 26,
-      isFever ? "#72efdd" : isPerfect ? "#ffe066" : "#fff4d6",
-      isFever || isPerfect ? 34 : 28,
-      `+${scoreGain}`
-    );
-
-    if (launchSkewer) {
-      this._launchFlyingSkewer(worldX, worldY);
+    // Non-selected dishes gently drift outward and fade away during close-up push-in
+    let dx = 0;
+    let dy = 0;
+    if (this.activeDishIndex >= 0 && this.zoomT > 0.001) {
+      const sel = DISHES[this.activeDishIndex].tableLayout;
+      const vx = tl.cx - sel.cx;
+      const vy = tl.cy - sel.cy;
+      const l = Math.hypot(vx, vy) || 1;
+      dx = (vx / l) * 76 * this.zoomT;
+      dy = (vy / l) * 76 * this.zoomT;
     }
+
+    return {
+      cx: tl.cx + dx,
+      cy: tl.cy + dy,
+      drawSize: tl.drawSize * (1 + 0.12 * this.zoomT),
+      rotRad: (tl.rotDeg * Math.PI) / 180,
+      alpha: clamp(1 - this.zoomT * 1.65, 0, 1),
+      shadowScale: 0.82,
+    };
   }
 
-  _carveDishMask(dish, mode, step, total, isFever) {
-    const dctx = this.dishCtx;
-    const progress = clamp(step / Math.max(1, total), 0, 1);
-
-    if (mode === "crystal") {
-      // Tanghulu: 5 plump berries aligned slightly diagonally from top-right to bottom-left
-      const berryPoints = [
-        { x: 266, y: 112, r: 62 },
-        { x: 252, y: 172, r: 62 },
-        { x: 238, y: 232, r: 62 },
-        { x: 224, y: 292, r: 62 },
-        { x: 210, y: 350, r: 66 },
-      ];
-      const bp = berryPoints[Math.min(step - 1, berryPoints.length - 1)] || berryPoints[4];
-      dctx.save();
-      dctx.globalCompositeOperation = "destination-out";
-      dctx.beginPath();
-      dctx.arc(bp.x, bp.y, bp.r, 0, Math.PI * 2);
-      dctx.fill();
-      dctx.restore();
-      return bp;
-    }
-
-    if (mode === "skewer") {
-      // 3 diagonal skewers, 3 chunks each
-      const skewerIdx = Math.min(2, Math.floor((step - 1) / 3));
-      const chunkIdx = (step - 1) % 3;
-      const baseYs = [170, 240, 310];
-      const bx = 135 + chunkIdx * 92 + skewerIdx * 24;
-      const by = baseYs[skewerIdx] - chunkIdx * 28;
-      const r = isFever ? 84 : 72;
-
-      dctx.save();
-      dctx.globalCompositeOperation = "destination-out";
-      this._traceScallopedBite(dctx, bx, by, r);
-      dctx.fill();
-      dctx.restore();
-      return { x: bx, y: by };
-    }
-
-    if (mode === "slurp") {
-      // Progressive shrinking holes in center/bottom vermicelli & squid
-      const ang = step * 0.65;
-      const rad = 25 + (1 - progress) * 115;
-      const bx = 240 + Math.cos(ang) * rad * 0.72;
-      const by = 240 + Math.sin(ang) * rad * 0.55;
-      const r = 34 + progress * 22;
-      dctx.save();
-      dctx.globalCompositeOperation = "destination-out";
-      dctx.beginPath();
-      dctx.arc(bx, by, r, 0, Math.PI * 2);
-      dctx.fill();
-      dctx.restore();
-      return { x: bx, y: by };
-    }
-
-    // Default "bite" (Chicken Cutlet) & "stretch" (Cold Noodle): realistic outer-edge scalloped chomps!
-    const biteTargets =
-      total <= 4
-        ? [
-            { x: 358, y: 155, r: 92 },
-            { x: 268, y: 148, r: 96 },
-            { x: 185, y: 215, r: 104 },
-            { x: 245, y: 275, r: 165 },
-          ]
-        : [
-            { x: 368, y: 158, r: 84 },
-            { x: 302, y: 145, r: 86 },
-            { x: 215, y: 175, r: 92 },
-            { x: 288, y: 272, r: 98 },
-            { x: 195, y: 278, r: 160 },
-          ];
-
-    const target = biteTargets[Math.min(step - 1, biteTargets.length - 1)] || { x: 240, y: 240, r: 130 };
-    const r = target.r * (isFever ? 1.12 : 1);
-
-    // 1) Draw procedural crispy golden / molten cheese inner bite rim BEFORE cutting hole
-    dctx.save();
-    dctx.globalCompositeOperation = "source-atop";
-    this._traceScallopedBite(dctx, target.x, target.y, r + 9);
-    dctx.fillStyle = dish.juiceColor;
-    dctx.fill();
-    this._traceScallopedBite(dctx, target.x, target.y, r + 4);
-    dctx.fillStyle = "#fff3c4";
-    dctx.fill();
-    dctx.restore();
-
-    // 2) Carve clean jagged crescent tooth bite out of the dish
-    dctx.save();
-    dctx.globalCompositeOperation = "destination-out";
-    this._traceScallopedBite(dctx, target.x, target.y, r);
-    dctx.fill();
-    dctx.restore();
-
-    return target;
+  _logicalToWork(dishIndex, lx, ly) {
+    const tf = this._getDishTransform(dishIndex);
+    const dx = lx - tf.cx;
+    const dy = ly - tf.cy;
+    const cos = Math.cos(-tf.rotRad);
+    const sin = Math.sin(-tf.rotRad);
+    const rx = dx * cos - dy * sin;
+    const ry = dx * sin + dy * cos;
+    const invS = WORK_SIZE / tf.drawSize;
+    return {
+      x: rx * invS + WORK_SIZE * 0.5,
+      y: ry * invS + WORK_SIZE * 0.5,
+    };
   }
 
-  _traceScallopedBite(ctx, cx, cy, r) {
-    ctx.beginPath();
-    const teeth = 8;
-    for (let i = 0; i <= teeth * 4; i++) {
-      const a = (i / (teeth * 4)) * Math.PI * 2;
-      const scallop = 1 + 0.13 * Math.sin(a * teeth) + 0.06 * Math.cos(a * 3);
-      const px = cx + Math.cos(a) * r * scallop;
-      const py = cy + Math.sin(a) * r * 0.88 * scallop;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
+  _workToLogical(dishIndex, wx, wy) {
+    const tf = this._getDishTransform(dishIndex);
+    const sx = ((wx - WORK_SIZE * 0.5) / WORK_SIZE) * tf.drawSize;
+    const sy = ((wy - WORK_SIZE * 0.5) / WORK_SIZE) * tf.drawSize;
+    const cos = Math.cos(tf.rotRad);
+    const sin = Math.sin(tf.rotRad);
+    return {
+      x: tf.cx + sx * cos - sy * sin,
+      y: tf.cy + sx * sin + sy * cos,
+    };
   }
 
-  // Splash glowing sauce coating clipped onto remaining food pixels
-  applySauceEffect(sauce) {
-    this.appliedSauces.add(sauce.id);
-    const dctx = this.dishCtx;
-    dctx.save();
-    dctx.globalCompositeOperation = "source-atop";
+  hitTestTableDish(clientX, clientY) {
+    if (this.cameraMode !== "table" || this.zoomT > 0.35 || !this.assetsReady) return null;
+    const pt = this.getLogicalPoint(clientX, clientY);
 
-    // Glossy organic sauce drizzle streaks & drips
-    for (let i = 0; i < 6; i++) {
-      const sx = 120 + Math.random() * 240;
-      const sy = 125 + Math.random() * 220;
-      const rx = 28 + Math.random() * 44;
-      const ry = 14 + Math.random() * 22;
-      dctx.save();
-      dctx.translate(sx, sy);
-      dctx.rotate((Math.random() - 0.5) * 1.4);
-      dctx.fillStyle = sauce.color;
-      dctx.globalAlpha = sauce.id === "milk" ? 0.72 : 0.52;
-      dctx.beginPath();
-      dctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      dctx.fill();
+    let bestIdx = -1;
+    let bestNormD = Infinity;
 
-      // Glossy specular shine on sauce
-      dctx.fillStyle = sauce.highlight;
-      dctx.globalAlpha = 0.65;
-      dctx.beginPath();
-      dctx.ellipse(-rx * 0.22, -ry * 0.25, rx * 0.35, ry * 0.22, 0, 0, Math.PI * 2);
-      dctx.fill();
-      dctx.restore();
-    }
-
-    // Extra texture flecks for Houttuynia (fresh green herb dice) or Chili (sesame/pepper flakes)
-    if (sauce.id === "houttuynia" || sauce.id === "chili") {
-      for (let i = 0; i < 18; i++) {
-        dctx.fillStyle = sauce.id === "houttuynia" ? "#2d6a4f" : "#ffba08";
-        dctx.globalAlpha = 0.85;
-        dctx.fillRect(110 + Math.random() * 260, 120 + Math.random() * 240, 7, 5);
+    for (let i = 0; i < DISHES.length; i++) {
+      const dish = DISHES[i];
+      const tl = dish.tableLayout;
+      // Include both dish body AND its name pill right beneath it as one intuitive tap target!
+      const dishCenterY = tl.cy + 10;
+      const dx = (pt.x - tl.cx) / (tl.hitRx + 8);
+      const dy = (pt.y - dishCenterY) / (tl.hitRy + 16);
+      const normD = Math.hypot(dx, dy);
+      if (normD <= 1.05 && normD < bestNormD) {
+        bestNormD = normD;
+        bestIdx = i;
       }
     }
-    dctx.restore();
 
-    // Splash particles bursting onto center
-    for (let i = 0; i < 14; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 80 + Math.random() * 180;
-      this.particles.push({
-        x: HERO_X + (Math.random() - 0.5) * 90,
-        y: HERO_Y + (Math.random() - 0.5) * 70,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 90,
-        gravity: 480,
-        size: 5 + Math.random() * 6,
-        color: i % 3 === 0 ? sauce.highlight : sauce.color,
-        alpha: 1,
-        life: 0.45 + Math.random() * 0.25,
-        maxLife: 0.7,
-        rot: 0,
-        vrot: 0,
-        shape: "drop",
-      });
-    }
-
-    this.dishScaleSpring = 1.07;
-    this.addSfxPopup(`${sauce.icon}${sauce.sfxWord}`, HERO_X, HERO_Y - 75, sauce.highlight, 30);
+    if (bestIdx < 0) return null;
+    const ds = this.dishStates[bestIdx];
+    return {
+      index: bestIdx,
+      dish: DISHES[bestIdx],
+      cleared: Boolean(ds?.cleared),
+    };
   }
 
-  triggerDishClear(clearedDishIndex) {
-    const dish = DISHES[clearedDishIndex];
-    this.clearedCount = clearedDishIndex + 1;
+  enterCloseup(dishIndex, { allowCleared = false } = {}) {
+    if (dishIndex < 0 || dishIndex >= DISHES.length || !this.assetsReady) return false;
+    const ds = this.dishStates[dishIndex];
+    if (!ds) return false;
+    if (ds.cleared && !allowCleared) return false;
 
-    // Launch gleaming empty plate to the Clean-Plate Tower!
-    this.flyingProps.push({
-      type: "plate",
-      x: HERO_X,
-      y: HERO_Y,
-      startX: HERO_X,
-      startY: HERO_Y,
-      endX: TOWER_X,
-      endY: TOWER_Y - this.clearedCount * 11,
-      t: 0,
-      dur: 0.52,
-      plateColor: dish?.plateColor || "#f4efe6",
-      plateRim: dish?.plateRim || "#d64535",
-    });
-
-    this.addSfxPopup(`✨ 光盘 +1`, HERO_X, HERO_Y - 35, "#ffe066", 38, "一粒不剩!");
-
-    // Sparkle celebration burst
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      const spd = 120 + Math.random() * 200;
-      this.particles.push({
-        x: HERO_X,
-        y: HERO_Y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 60,
-        gravity: 220,
-        size: 5 + Math.random() * 5,
-        color: i % 2 === 0 ? "#ffe066" : "#ffffff",
-        alpha: 1,
-        life: 0.65 + Math.random() * 0.25,
-        maxLife: 0.9,
-        rot: Math.random() * Math.PI,
-        vrot: 8,
-        shape: "diamond",
-      });
-    }
+    this.activeDishIndex = dishIndex;
+    this.cameraMode = "closeup";
+    this._zoomFrom = this.zoomT;
+    this._zoomTo = 1;
+    this._zoomElapsed = 0;
+    this._drag.active = false;
+    this._drag.strands = [];
+    this.dishScaleSpring = 1;
+    this.dishScaleVel = 0;
+    this.dishTugX = 0;
+    this.dishTugY = 0;
+    return true;
   }
+
+  returnToTable() {
+    if (this.cameraMode === "table" && this._zoomTo === 0) return;
+    this.cameraMode = "table";
+    this._zoomFrom = this.zoomT;
+    this._zoomTo = 0;
+    this._zoomElapsed = 0;
+    this._drag.active = false;
+    this._drag.strands = [];
+    this.dishTugX = 0;
+    this.dishTugY = 0;
+  }
+
+  // ===========================================================================
+  // Core Biting & Interactive Drag-to-Tear API
+  // ===========================================================================
+
+  biteAt(clientX, clientY, { isFever = false, scaleMult = 1.0 } = {}) {
+    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
+    const idx = this.activeDishIndex;
+    const ds = this.dishStates[idx];
+    const dish = DISHES[idx];
+    if (!ds || ds.cleared) return null;
+
+    const pt = this.getLogicalPoint(clientX, clientY);
+    return this._executeLogicalBite(idx, pt.x, pt.y, { isFever, scaleMult });
+  }
+
+  _executeLogicalBite(dishIndex, lx, ly, { isFever = false, scaleMult = 1.0 } = {}) {
+    const ds = this.dishStates[dishIndex];
+    const dish = DISHES[dishIndex];
+    if (!ds || ds.cleared) return null;
+
+    const wk = this._logicalToWork(dishIndex, lx, ly);
+    const res = performBiteOnDish(ds, wk.x, wk.y, { isFever, scaleMult });
+    if (!res || !res.hit) return null;
+
+    this.totalBites += 1;
+    this.skewerCount = this._computeSkewerCount();
+    if (res.justCleared) {
+      this.clearedCount = this.dishStates.filter((s) => s && s.cleared).length;
+    }
+
+    // Soft organic physical rebound + tactile micro-shake!
+    this.dishScaleSpring = res.justCleared ? 1.06 : isFever ? 1.055 : 1.042;
+    this.dishScaleVel = 0;
+    this.shakeDur = res.justCleared ? 0.16 : isFever ? 0.13 : 0.095;
+    this.shakeTime = this.shakeDur;
+    this.shakeMag = res.justCleared ? 5.2 : isFever ? 4.4 : 2.8;
+
+    const worldPt = this._workToLogical(dishIndex, res.impactX, res.impactY);
+    this._spawnBiteParticles(ds, worldPt.x, worldPt.y, isFever, res.justCleared);
+
+    return {
+      hit: true,
+      dishIndex,
+      dishId: dish.id,
+      soundProfile: dish.soundProfile,
+      stage: res.stage,
+      bitesOnDish: ds.bites,
+      remainingRatio: ds.remainingRatio,
+      progress: clamp(1 - ds.remainingRatio, 0, 1),
+      justCleared: res.justCleared,
+      allCleared: this.isAllCleared(),
+      skewerExposed: res.skewerExposed,
+      isFirstBiteOnDish: ds.bites === 1,
+      worldX: worldPt.x,
+      worldY: worldPt.y,
+    };
+  }
+
+  startDrag(clientX, clientY) {
+    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
+    const idx = this.activeDishIndex;
+    const ds = this.dishStates[idx];
+    const dish = DISHES[idx];
+    if (!ds || ds.cleared) return null;
+
+    const pt = this.getLogicalPoint(clientX, clientY);
+    const wk = this._logicalToWork(idx, pt.x, pt.y);
+    const onFood = isPointOnRemainingFood(ds, wk.x, wk.y, 44);
+
+    this._drag.active = true;
+    this._drag.dishIndex = idx;
+    this._drag.startLogX = pt.x;
+    this._drag.startLogY = pt.y;
+    this._drag.curLogX = pt.x;
+    this._drag.curLogY = pt.y;
+    this._drag.prevLogX = pt.x;
+    this._drag.prevLogY = pt.y;
+    this._drag.anchorWorkX = clamp(wk.x, 16, WORK_SIZE - 16);
+    this._drag.anchorWorkY = clamp(wk.y, 16, WORK_SIZE - 16);
+    this._drag.maxDist = 0;
+    this._drag.didSnap = false;
+    this._drag.strands = [];
+
+    if (onFood && dish.hasPullStrands) {
+      const count = dish.id === "coldnoodle" ? 5 : dish.id === "squid" ? 4 : 3;
+      for (let i = 0; i < count; i++) {
+        this._drag.strands.push({
+          offX: (Math.random() - 0.5) * 26,
+          offY: (Math.random() - 0.5) * 26,
+          tipOffX: (Math.random() - 0.5) * 14,
+          tipOffY: (Math.random() - 0.5) * 14,
+          thickness: dish.id === "squid" ? 2.2 + Math.random() * 1.4 : 3.2 + Math.random() * 2.8,
+          sagFactor: 0.14 + Math.random() * 0.18,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+
+    return {
+      active: true,
+      dishIndex: idx,
+      soundProfile: dish.soundProfile,
+    };
+  }
+
+  moveDrag(clientX, clientY, { isFever = false } = {}) {
+    const d = this._drag;
+    if (!d.active || this.cameraMode !== "closeup" || d.dishIndex !== this.activeDishIndex) {
+      return { dragging: false, pullDist: 0, snapped: false, biteResult: null, soundProfile: "", speed: 0 };
+    }
+
+    const idx = d.dishIndex;
+    const dish = DISHES[idx];
+    const ds = this.dishStates[idx];
+    if (!ds || ds.cleared) {
+      d.active = false;
+      d.strands = [];
+      return { dragging: false, pullDist: 0, snapped: false, biteResult: null, soundProfile: dish.soundProfile, speed: 0 };
+    }
+
+    const pt = this.getLogicalPoint(clientX, clientY);
+    const stepSpeed = Math.hypot(pt.x - d.curLogX, pt.y - d.curLogY);
+    d.prevLogX = d.curLogX;
+    d.prevLogY = d.curLogY;
+    d.curLogX = pt.x;
+    d.curLogY = pt.y;
+
+    const pullDist = Math.hypot(pt.x - d.startLogX, pt.y - d.startLogY);
+    if (pullDist > d.maxDist) d.maxDist = pullDist;
+
+    // Gentle elastic tug toward player's finger so food feels warm & plush!
+    const pullCap = Math.min(1, pullDist / DRAG_SNAP_DIST);
+    if (pullDist > 4) {
+      const ux = (pt.x - d.startLogX) / pullDist;
+      const uy = (pt.y - d.startLogY) / pullDist;
+      this.dishTugX = ux * 5.2 * pullCap;
+      this.dishTugY = uy * 5.2 * pullCap;
+    }
+
+    // Auto-snap tear bite when stretched past DRAG_SNAP_DIST!
+    if (pullDist >= DRAG_SNAP_DIST) {
+      d.didSnap = true;
+      // Spawn elastic recoiling cheese/oil droplets along snapped strands!
+      if (d.strands.length > 0) {
+        this._spawnSnapDroplets(dish, d.startLogX, d.startLogY, pt.x, pt.y);
+      }
+
+      // Bite cleanly right where the tear originated!
+      const biteResult = this._executeLogicalBite(idx, d.startLogX, d.startLogY, {
+        isFever,
+        scaleMult: 1.08,
+      });
+
+      // Reset anchor for seamless continuous tearing if finger keeps moving!
+      d.startLogX = pt.x;
+      d.startLogY = pt.y;
+      const wk = this._logicalToWork(idx, pt.x, pt.y);
+      d.anchorWorkX = clamp(wk.x, 16, WORK_SIZE - 16);
+      d.anchorWorkY = clamp(wk.y, 16, WORK_SIZE - 16);
+      this.dishTugX = 0;
+      this.dishTugY = 0;
+      if (ds.cleared) {
+        d.active = false;
+        d.strands = [];
+      }
+
+      return {
+        dragging: true,
+        pullDist,
+        snapped: true,
+        biteResult,
+        soundProfile: dish.soundProfile,
+        speed: clamp(stepSpeed / 12, 0.4, 2.2),
+      };
+    }
+
+    return {
+      dragging: true,
+      pullDist,
+      snapped: false,
+      biteResult: null,
+      soundProfile: dish.soundProfile,
+      speed: clamp(stepSpeed / 12, 0.2, 2.0),
+    };
+  }
+
+  endDrag(clientX, clientY, { isFever = false } = {}) {
+    const d = this._drag;
+    if (!d.active) {
+      return { wasDrag: false, biteResult: null };
+    }
+
+    const idx = d.dishIndex;
+    const dish = DISHES[idx];
+    const maxDist = d.maxDist;
+    const didSnap = d.didSnap;
+    const startX = d.startLogX;
+    const startY = d.startLogY;
+    const curX = d.curLogX;
+    const curY = d.curLogY;
+    const hadStrands = d.strands.length > 0;
+
+    d.active = false;
+    d.strands = [];
+    this.dishTugX = 0;
+    this.dishTugY = 0;
+
+    // Short tap (< 16px) -> let main.js invoke crisp biteAt()!
+    if (!didSnap && maxDist < DRAG_TAP_THRESHOLD) {
+      return { wasDrag: false, biteResult: null };
+    }
+
+    // Medium drag released without auto-snap -> trigger one satisfying tear-release bite!
+    if (!didSnap && maxDist >= DRAG_RELEASE_TEAR && this.cameraMode === "closeup" && idx === this.activeDishIndex) {
+      if (hadStrands) {
+        this._spawnSnapDroplets(dish, startX, startY, curX, curY);
+      }
+      const biteResult = this._executeLogicalBite(idx, startX, startY, {
+        isFever,
+        scaleMult: 0.98,
+      });
+      return { wasDrag: true, biteResult };
+    }
+
+    return { wasDrag: true, biteResult: null };
+  }
+
+  // ===========================================================================
+  // Special Atmospheric Triggers & State Queries
+  // ===========================================================================
 
   triggerFeverVisual() {
     this.feverFlash = 1.0;
-    this.shakeTime = 0.26;
-    this.shakeMag = 8;
-    this.addSfxPopup("哈——❄️ 冰爽暴走!", HERO_X, HERO_Y - 95, "#90f1ef", 36, "6秒无限暴风吸入!");
+    this.shakeDur = 0.22;
+    this.shakeTime = 0.22;
+    this.shakeMag = 5.5;
 
-    for (let i = 0; i < 36; i++) {
-      const x = Math.random() * LOGICAL_W;
-      const y = LOGICAL_H * 0.85 - Math.random() * 260;
+    // Burst crisp carbonated ice bubbles from lower-right cola area upward
+    for (let i = 0; i < 32; i++) {
+      const fromCola = i < 18;
       this.particles.push({
-        x,
-        y,
-        vx: (Math.random() - 0.5) * 140,
-        vy: -260 - Math.random() * 340,
-        gravity: -40,
-        size: 5 + Math.random() * 10,
-        color: i % 2 === 0 ? "#a8f0ff" : "#ffffff",
-        alpha: 0.95,
-        life: 0.7 + Math.random() * 0.5,
+        kind: i % 3 === 0 ? "iceCrystal" : "bubble",
+        x: fromCola ? 395 + (Math.random() - 0.5) * 75 : Math.random() * LOGICAL_W,
+        y: fromCola ? 740 + (Math.random() - 0.5) * 55 : LOGICAL_H * 0.85 - Math.random() * 240,
+        vx: (Math.random() - 0.5) * 110,
+        vy: -220 - Math.random() * 290,
+        gravity: -45,
+        size: 3.5 + Math.random() * 6.5,
+        alpha: 0.9,
+        life: 0.65 + Math.random() * 0.55,
         maxLife: 1.2,
-        rot: 0,
-        vrot: 4,
-        shape: i % 3 === 0 ? "diamond" : "bubble",
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 5,
       });
     }
   }
 
   triggerSpicyPuff() {
-    this.spicyPuffTime = 0.85;
-    this.shakeTime = 0.2;
-    this.shakeMag = 7;
-    this.addSfxPopup("🔥 辣喷火啦!", HERO_X, HERO_Y - 85, "#ff7b54", 34, "快长按右下冰可乐!");
+    this.spicyFlash = 1.0;
+    this.shakeDur = 0.24;
+    this.shakeTime = 0.24;
+    this.shakeMag = 6.2;
   }
 
   triggerPackUpReveal() {
-    this.packedUpReveal = true;
-    this.packAnimT = 0;
+    this.packUpDim = 0.01;
+    this.returnToTable();
   }
 
-  _launchFlyingSkewer(x, y) {
-    this.skewerTowerCount += 1;
-    this.flyingProps.push({
-      type: "skewer",
-      x,
-      y,
-      startX: x,
-      startY: y,
-      endX: TOWER_X + 44 + (this.skewerTowerCount % 3) * 6,
-      endY: TOWER_Y - 18,
-      t: 0,
-      dur: 0.45,
-      rot: -0.4,
-    });
+  triggerVictoryReveal() {
+    this.victoryGlow = 1.0;
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const spd = 85 + Math.random() * 140;
+      this.particles.push({
+        kind: "goldSpark",
+        x: LOGICAL_W * 0.5,
+        y: LOGICAL_H * 0.46,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 50,
+        gravity: 160,
+        size: 3.5 + Math.random() * 4.5,
+        alpha: 0.95,
+        life: 0.7 + Math.random() * 0.35,
+        maxLife: 1.05,
+        rot: Math.random() * Math.PI,
+        vrot: 6,
+      });
+    }
   }
 
-  addSfxPopup(text, x, y, color = "#fff4d6", size = 30, sub = "") {
-    this.sfxPopups.push({
-      text,
-      sub,
-      x: clamp(x, 85, 420),
-      y: clamp(y, 200, 620),
-      color,
-      size,
-      t: 0,
-      dur: 0.78,
-      rot: (Math.random() - 0.5) * 0.22,
-    });
+  _computeSkewerCount() {
+    let total = 0;
+    for (let i = 0; i < this.dishStates.length; i++) {
+      const ds = this.dishStates[i];
+      if (!ds) continue;
+      if (ds.skewerStates) {
+        for (const sk of ds.skewerStates) {
+          if (sk.cleared) total++;
+        }
+      } else if (ds.cfg.mode === "tanghulu" && ds.cleared) {
+        total++;
+      }
+    }
+    return total;
   }
 
-  addBanter(text, highlight = false) {
-    // Keep at most 3 live diner chatter bubbles so screen stays crisp
-    if (this.banters.length >= 3) this.banters.shift();
-    const lanes = [242, 276, 310];
-    const usedY = new Set(this.banters.map((b) => b.y));
-    const laneY = lanes.find((y) => !usedY.has(y)) ?? lanes[Math.floor(Math.random() * lanes.length)];
-    this.banters.push({
-      text,
-      highlight,
-      x: LOGICAL_W + 20,
-      y: laneY,
-      speed: highlight ? 112 : 126 + Math.random() * 24,
-      alpha: 1,
-    });
-  }
-
-  _makeSteam(seedProgress = 0) {
+  getDishState(idx) {
+    const dish = DISHES[idx];
+    const ds = this.dishStates[idx];
+    if (!dish) return null;
+    const rem = ds ? ds.remainingRatio : 1;
     return {
-      x: HERO_X + (Math.random() - 0.5) * 210,
-      y: HERO_Y + 35 - seedProgress * 170,
-      vx: (Math.random() - 0.5) * 14,
-      vy: -28 - Math.random() * 24,
-      r: 18 + Math.random() * 22,
-      life: seedProgress,
-      phase: Math.random() * Math.PI * 2,
+      index: idx,
+      id: dish.id,
+      name: dish.name,
+      shortName: dish.shortName,
+      shortTag: dish.shortTag,
+      closeupHint: dish.closeupHint,
+      finishQuote: dish.finishQuote,
+      soundProfile: dish.soundProfile,
+      bites: ds ? ds.bites : 0,
+      remainingRatio: rem,
+      progress: clamp(1 - rem, 0, 1),
+      cleared: Boolean(ds?.cleared),
+      started: Boolean(ds && ds.bites > 0),
     };
   }
 
-  update(rawDt) {
-    const dt = this.slowMoTime > 0 ? rawDt * 0.28 : rawDt;
-    if (this.slowMoTime > 0) this.slowMoTime = Math.max(0, this.slowMoTime - rawDt);
+  getAllDishStates() {
+    return DISHES.map((_, idx) => this.getDishState(idx));
+  }
 
-    this.time += dt;
+  isAllCleared() {
+    return this.dishStates.length === DISHES.length && this.dishStates.every((ds) => ds && ds.cleared);
+  }
 
-    if (this.shakeTime > 0) {
-      this.shakeTime = Math.max(0, this.shakeTime - rawDt);
+  getClearedCount() {
+    return this.dishStates.filter((ds) => ds && ds.cleared).length;
+  }
+
+  // ===========================================================================
+  // Particle & Steam Spawners
+  // ===========================================================================
+
+  _seedSteamWisps() {
+    this.steamWisps = [];
+    for (let i = 0; i < 18; i++) {
+      this.steamWisps.push({
+        t: Math.random(),
+        speed: 0.24 + Math.random() * 0.18,
+        seed: Math.random() * Math.PI * 2,
+        amp: 7 + Math.random() * 10,
+        freq: 1.3 + Math.random() * 0.8,
+        width: 11 + Math.random() * 12,
+        height: 82 + Math.random() * 58,
+        dishHint: i % 4, // Hot dishes: 0, 1, 2, 3 (never 4=tanghulu!)
+        anchorIdx: i,
+      });
     }
+  }
 
-    // Spring-damper for dish Mouth-Cam scale bounce
-    const k = 210;
-    const damp = 18;
-    const force = (1 - this.dishScaleSpring) * k;
-    this.dishScaleVel += (force - this.dishScaleVel * damp) * dt;
-    this.dishScaleSpring += this.dishScaleVel * dt;
+  _spawnBiteParticles(dishState, wx, wy, isFever, isFinal) {
+    const dish = dishState.dishDef;
+    const cfg = dishState.cfg;
 
-    if (this.dishSlideT < 1) {
-      this.dishSlideT = Math.min(1, this.dishSlideT + dt * 2.5);
-    }
-
-    if (this.pawLunge > 0) {
-      this.pawLunge = Math.max(0, this.pawLunge - dt * 5.2);
-    }
-
-    if (this.feverFlash > 0) {
-      this.feverFlash = Math.max(0, this.feverFlash - rawDt * 1.4);
-    }
-
-    if (this.spicyPuffTime > 0) {
-      this.spicyPuffTime = Math.max(0, this.spicyPuffTime - rawDt);
-    }
-
-    if (this.packedUpReveal && this.packAnimT < 1) {
-      this.packAnimT = Math.min(1, this.packAnimT + rawDt * 1.8);
-    }
-
-    // Rhythm ring cycle
-    if (this.rhythmActive) {
-      this.rhythmPhase = (this.rhythmPhase + dt / GAME_CONFIG.rhythmPeriodSec) % 1;
-    }
-
-    // Update steam wisps
-    for (const w of this.steamWisps) {
-      w.life += dt * 0.36;
-      w.y += w.vy * dt;
-      w.x += (w.vx + Math.sin(this.time * 2.1 + w.phase) * 14) * dt;
-      if (w.life >= 1) {
-        Object.assign(w, this._makeSteam(0));
+    // 1. Tanghulu faceted amber sugar-glass shards!
+    if (cfg.mode === "tanghulu") {
+      const count = isFinal ? 22 : isFever ? 18 : 13;
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 95 + Math.random() * (isFinal ? 260 : 195);
+        const rad = 3.5 + Math.random() * 6.5;
+        const nv = 3 + ((Math.random() * 3) | 0);
+        const poly = [];
+        for (let v = 0; v < nv; v++) {
+          const a = (v / nv) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
+          const r = rad * (0.45 + Math.random() * 0.6);
+          poly.push([Math.cos(a) * r, Math.sin(a) * r]);
+        }
+        this.particles.push({
+          kind: "glassShard",
+          poly,
+          x: wx + (Math.random() - 0.5) * 26,
+          y: wy + (Math.random() - 0.5) * 26,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 95,
+          gravity: 520,
+          alpha: 0.92,
+          life: 0.48 + Math.random() * 0.34,
+          maxLife: 0.82,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 14,
+          tint: i % 3 === 0 ? "rgba(255, 244, 198, 0.78)" : "rgba(244, 174, 58, 0.68)",
+        });
+      }
+    } else if (dishState.crumbChips && dishState.crumbChips.length > 0) {
+      // 2. Real-cropped polygonal crumb sprites directly from dish_*.webp!
+      const count = isFinal ? 20 : isFever ? 16 : 11;
+      for (let i = 0; i < count; i++) {
+        const chip = dishState.crumbChips[(Math.random() * dishState.crumbChips.length) | 0];
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 80 + Math.random() * (isFinal ? 225 : 175);
+        this.particles.push({
+          kind: "crumbChip",
+          chip,
+          scale: 0.78 + Math.random() * 0.62,
+          x: wx + (Math.random() - 0.5) * 30,
+          y: wy + (Math.random() - 0.5) * 30,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 90,
+          gravity: 560,
+          alpha: 1,
+          life: 0.42 + Math.random() * 0.34,
+          maxLife: 0.76,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 13,
+        });
       }
     }
 
-    // Update particles
+    // 3. Subtle glossy warm oil / molten cheese micro-droplets
+    const dropCount = isFever ? 7 : 4;
+    const dropColor = cfg.dripBody || "rgba(232, 134, 34, 0.85)";
+    for (let i = 0; i < dropCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 70 + Math.random() * 145;
+      this.particles.push({
+        kind: "oilDrop",
+        color: dropColor,
+        x: wx + (Math.random() - 0.5) * 20,
+        y: wy + (Math.random() - 0.5) * 20,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 70,
+        gravity: 480,
+        size: 2.5 + Math.random() * 3.4,
+        alpha: 0.92,
+        life: 0.36 + Math.random() * 0.28,
+        maxLife: 0.64,
+        rot: 0,
+        vrot: 0,
+      });
+    }
+
+    // 4. Subtle cool FEVER ice crystals (zero cartoon noise)
+    if (isFever) {
+      for (let i = 0; i < 6; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 90 + Math.random() * 160;
+        this.particles.push({
+          kind: "iceCrystal",
+          x: wx + (Math.random() - 0.5) * 24,
+          y: wy + (Math.random() - 0.5) * 24,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 105,
+          gravity: 190,
+          size: 3.5 + Math.random() * 4.2,
+          alpha: 0.88,
+          life: 0.45 + Math.random() * 0.25,
+          maxLife: 0.7,
+          rot: Math.random() * Math.PI,
+          vrot: (Math.random() - 0.5) * 9,
+        });
+      }
+    }
+  }
+
+  _spawnSnapDroplets(dish, x0, y0, x1, y1) {
+    const col = dish.biteCfg.strandColor || "rgba(255, 200, 56, 0.9)";
+    for (let i = 0; i < 8; i++) {
+      const t = 0.15 + (i / 8) * 0.75;
+      const px = lerp(x0, x1, t) + (Math.random() - 0.5) * 10;
+      const py = lerp(y0, y1, t) + (Math.random() - 0.5) * 10;
+      this.particles.push({
+        kind: "oilDrop",
+        color: col,
+        x: px,
+        y: py,
+        vx: (x0 - x1) * 1.4 + (Math.random() - 0.5) * 85,
+        vy: (y0 - y1) * 1.4 - 55 + (Math.random() - 0.5) * 65,
+        gravity: 480,
+        size: 2.6 + Math.random() * 3.0,
+        alpha: 0.92,
+        life: 0.34 + Math.random() * 0.24,
+        maxLife: 0.58,
+        rot: 0,
+        vrot: 0,
+      });
+    }
+  }
+
+  // ===========================================================================
+  // 60fps Update Loop
+  // ===========================================================================
+
+  update(dt) {
+    const d = Math.min(0.05, Math.max(0, dt));
+    this.time += d;
+
+    // 1. Camera zoom glide (320ms easeOutCubic)
+    if (this._zoomElapsed < ZOOM_DURATION) {
+      this._zoomElapsed = Math.min(ZOOM_DURATION, this._zoomElapsed + d);
+      const e = easeOutCubic(this._zoomElapsed / ZOOM_DURATION);
+      this.zoomT = lerp(this._zoomFrom, this._zoomTo, e);
+      if (this._zoomElapsed >= ZOOM_DURATION && this._zoomTo === 0) {
+        this.activeDishIndex = -1;
+      }
+    }
+
+    // 2. Soft damped spring bounce on food bite
+    const springForce = (1 - this.dishScaleSpring) * 195;
+    this.dishScaleVel = (this.dishScaleVel + springForce * d) * Math.exp(-14 * d);
+    this.dishScaleSpring += this.dishScaleVel * d;
+    if (!this._drag.active) {
+      const decay = Math.exp(-16 * d);
+      this.dishTugX *= decay;
+      this.dishTugY *= decay;
+    }
+
+    // 3. Micro screen shake & subtle ambient flashes
+    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - d);
+    if (this.feverFlash > 0) this.feverFlash = Math.max(0, this.feverFlash - d * 2.0);
+    if (this.spicyFlash > 0) this.spicyFlash = Math.max(0, this.spicyFlash - d * 2.4);
+    if (this.victoryGlow > 0) this.victoryGlow = Math.max(0, this.victoryGlow - d * 0.55);
+    if (this.packUpDim > 0) this.packUpDim = Math.min(1, this.packUpDim + d * 1.4);
+
+    // 4. Cola hold carbonated fizz micro-bubbles
+    if (this.isHoldingCola && Math.random() < 0.65) {
+      this.particles.push({
+        kind: "bubble",
+        x: 415 + (Math.random() - 0.5) * 44,
+        y: 718 + (Math.random() - 0.5) * 24,
+        vx: (Math.random() - 0.5) * 35,
+        vy: -135 - Math.random() * 145,
+        gravity: -40,
+        size: 2.5 + Math.random() * 4.5,
+        alpha: 0.85,
+        life: 0.45 + Math.random() * 0.3,
+        maxLife: 0.75,
+        rot: 0,
+        vrot: 0,
+      });
+    }
+
+    // 5. Gentle FEVER floating frost sparkles around perimeter
+    if (this.feverTimeLeft > 0 && Math.random() < 0.22) {
+      const onSide = Math.random() < 0.7;
+      this.particles.push({
+        kind: "iceCrystal",
+        x: onSide ? (Math.random() < 0.5 ? 18 + Math.random() * 48 : LOGICAL_W - 18 - Math.random() * 48) : Math.random() * LOGICAL_W,
+        y: LOGICAL_H * 0.84,
+        vx: (Math.random() - 0.5) * 28,
+        vy: -95 - Math.random() * 110,
+        gravity: -15,
+        size: 2.8 + Math.random() * 3.5,
+        alpha: 0.75,
+        life: 0.9 + Math.random() * 0.6,
+        maxLife: 1.5,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 4,
+      });
+    }
+
+    // 6. Update slow viscous 3D drips & elastic cheese strands on active dishes
+    for (let i = 0; i < this.dishStates.length; i++) {
+      const ds = this.dishStates[i];
+      if (!ds || ds.cleared) continue;
+
+      for (let j = ds.drips.length - 1; j >= 0; j--) {
+        const dr = ds.drips[j];
+        const rem = dr.targetLen - dr.len;
+        if (rem > 0.25) {
+          // Viscous gravity creep: starts gently, eases smoothly as bulb reaches table!
+          dr.len += Math.min(rem, dr.speed * (0.28 + 0.72 * (rem / dr.targetLen)) * d);
+        } else if (!dr.stained) {
+          dr.stained = true;
+          const tipX = dr.x + dr.nx * dr.len;
+          const tipY = dr.y + dr.ny * dr.len;
+          stampOilDroplet(ds, tipX, tipY, dr.width * 1.15);
+        }
+      }
+
+      // Prune strands whose endpoints got eaten by later bites & animate gentle sag
+      for (let j = ds.strands.length - 1; j >= 0; j--) {
+        const st = ds.strands[j];
+        st.age += d;
+        const i1 = clamp(st.y1 | 0, 0, WORK_SIZE - 1) * WORK_SIZE + clamp(st.x1 | 0, 0, WORK_SIZE - 1);
+        const i2 = clamp(st.y2 | 0, 0, WORK_SIZE - 1) * WORK_SIZE + clamp(st.x2 | 0, 0, WORK_SIZE - 1);
+        if (ds.remainAlpha[i1] < 0.15 || ds.remainAlpha[i2] < 0.15 || st.age > 26) {
+          ds.strands.splice(j, 1);
+        }
+      }
+    }
+
+    // 7. Update flying particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
-      p.life -= dt;
+      p.life -= d;
       if (p.life <= 0) {
         this.particles.splice(i, 1);
         continue;
       }
-      p.vy += p.gravity * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.rot += p.vrot * dt;
+      p.vy += p.gravity * d;
+      p.x += p.vx * d;
+      p.y += p.vy * d;
+      p.rot += p.vrot * d;
       p.alpha = clamp(p.life / (p.maxLife * 0.45), 0, 1);
     }
 
-    // Update flying plates & bamboo skewers
-    for (let i = this.flyingProps.length - 1; i >= 0; i--) {
-      const fp = this.flyingProps[i];
-      fp.t += dt / fp.dur;
-      if (fp.t >= 1) {
-        this.flyingProps.splice(i, 1);
-        continue;
+    // 8. Advance delicate rising steam wisps
+    for (let i = 0; i < this.steamWisps.length; i++) {
+      const sw = this.steamWisps[i];
+      sw.t += sw.speed * d;
+      if (sw.t >= 1) {
+        sw.t -= 1;
+        sw.seed = Math.random() * Math.PI * 2;
       }
-      const et = easeOutCubic(fp.t);
-      fp.x = lerp(fp.startX, fp.endX, et);
-      fp.y = lerp(fp.startY, fp.endY, et) - Math.sin(fp.t * Math.PI) * 95;
-      fp.rot = (fp.rot || 0) + dt * 9;
-    }
-
-    // Update SFX popups
-    for (let i = this.sfxPopups.length - 1; i >= 0; i--) {
-      const s = this.sfxPopups[i];
-      s.t += rawDt / s.dur;
-      s.y -= 52 * rawDt;
-      if (s.t >= 1) this.sfxPopups.splice(i, 1);
-    }
-
-    // Update diner banter bubbles
-    for (let i = this.banters.length - 1; i >= 0; i--) {
-      const b = this.banters[i];
-      b.x -= b.speed * rawDt;
-      if (b.x < -360) this.banters.splice(i, 1);
-    }
-
-    // Ambient icy sparkles during FEVER
-    if (this.feverTimeLeft > 0 && Math.random() < 0.45) {
-      this.particles.push({
-        x: 35 + Math.random() * (LOGICAL_W - 70),
-        y: 180 + Math.random() * 520,
-        vx: (Math.random() - 0.5) * 40,
-        vy: -55 - Math.random() * 75,
-        gravity: -20,
-        size: 3 + Math.random() * 5,
-        color: Math.random() > 0.4 ? "#a8f0ff" : "#ffffff",
-        alpha: 0.9,
-        life: 0.55,
-        maxLife: 0.6,
-        rot: 0,
-        vrot: 4,
-        shape: "diamond",
-      });
     }
   }
+
+  // ===========================================================================
+  // 60fps GPU-Accelerated Render Pipeline
+  // ===========================================================================
 
   render() {
     const ctx = this.ctx;
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
 
-    // Camera micro-shake offset
-    if (this.shakeTime > 0) {
-      const factor = this.shakeTime * 6;
-      const sx = (Math.random() - 0.5) * 2 * this.shakeMag * Math.min(1, factor);
-      const sy = (Math.random() - 0.5) * 2 * this.shakeMag * Math.min(1, factor);
-      ctx.translate(sx, sy);
+    // Subtle micro-shake on bite impact
+    if (this.shakeTime > 0 && this.shakeMag > 0) {
+      const ratio = this.shakeTime / (this.shakeDur || 0.1);
+      const amp = this.shakeMag * ratio * ratio;
+      ctx.translate((Math.random() - 0.5) * 2 * amp, (Math.random() - 0.5) * 2 * amp);
     }
 
-    // 1. Warm Lacquered Night-Market Table Backdrop
-    this._drawBackdrop(ctx);
+    // 1. Rustic sunlit walnut table background (smooth 1.0 -> 1.18 optical push-in + subtle shallow DoF + cinema vignette)
+    this._renderBackground(ctx);
 
-    // 2. Depth-of-Field Waiting Dishes on Table Edges (gives Day-0 abundant table thrill!)
-    this._drawWaitingDishes(ctx);
+    // 2. Render dishes (non-selected first, selected dish on top so push-in is clean!)
+    if (this.assetsReady) {
+      for (let i = 0; i < this.dishStates.length; i++) {
+        if (i === this.activeDishIndex) continue;
+        const tf = this._getDishTransform(i);
+        if (tf.alpha > 0.01) {
+          this._renderDish(ctx, i, tf);
+        }
+      }
+      if (this.activeDishIndex >= 0 && this.activeDishIndex < this.dishStates.length) {
+        this._renderDish(ctx, this.activeDishIndex, this._getDishTransform(this.activeDishIndex));
+      }
 
-    // 3. Clean-Plate & Bamboo Skewer Tower (OCD progress closure!)
-    this._drawCleanPlateTower(ctx);
+      // 3. Delicate rising warm steam (anchored tightly to fresh hot cross-sections; OFF on tanghulu!)
+      this._renderSteam(ctx);
 
-    // 4. Center Hero Dish Stage (unless Victory / Pack-up spotless reveal)
-    if (this.victoryReveal) {
-      this._drawSpotlessVictoryTable(ctx);
-    } else if (this.packedUpReveal) {
-      this._drawPackedBentoReveal(ctx);
-    } else {
-      this._drawHeroDish(ctx);
+      // 4. Table-view frosted dish name capsules (smoothly fade out when pushing into close-up!)
+      if (this.zoomT < 0.55) {
+        this._renderTableDishPills(ctx, clamp(1 - this.zoomT * 2.2, 0, 1));
+      }
+
+      // 5. Active finger-drag elastic cheese / vermicelli pull strands!
+      if (this._drag.active && this._drag.strands.length > 0) {
+        this._renderActiveDragStrands(ctx);
+      }
+
+      // 6. Flying real-cropped crumb sprites, amber sugar-glass shards, oil drops & ice bubbles
+      this._renderParticles(ctx);
     }
 
-    // 5. Flying Plates & Skewers
-    this._drawFlyingProps(ctx);
+    // 7. Subtle edge atmospheric overlays (FEVER cool frost shimmer / spicy warmth / pack-up veil)
+    this._renderAtmosphericOverlays(ctx);
 
-    // 6. Active Hold Visuals (Bezier Cheese Pull / Continuous Vermicelli Slurp / Cola Pour)
-    if (this.isHoldingStretch && !this.victoryReveal) {
-      this._drawCheesePullStrands(ctx);
-    }
-    if (this.isHoldingSlurp && !this.victoryReveal) {
-      this._drawVermicelliSlurp(ctx);
-    }
-    if (this.isHoldingCola) {
-      this._drawColaPourEffect(ctx);
-    }
-
-    // 7. Rising Steam + Crunchy Particles
-    this._drawSteam(ctx);
-    this._drawParticles(ctx);
-
-    // 8. Heat/Spice Edge Haze & Icy FEVER Aura
-    this._drawAtmosphereOverlays(ctx);
-
-    // 9. First-Person Bottom-15% POV Hand (Taotie Paw or Unlocked Chef White Glove)
-    this._drawPovHand(ctx);
-
-    // 10. Diner Banter Bubbles + Comic SFX Popups
-    this._drawBanters(ctx);
-    this._drawSfxPopups(ctx);
-
-    // 11. Optional Douyin 9:16 Native UI Safe-Zone Guide (for creator preview)
+    // 8. Optional Douyin safe-zone technical guidelines
     if (this.showSafeZones) {
-      this._drawDouyinSafeZones(ctx);
+      this._renderSafeZones(ctx);
     }
 
     ctx.restore();
   }
 
-  _drawBackdrop(ctx) {
+  _renderBackground(ctx) {
     const bg = this.images.bg_table;
     if (bg) {
-      ctx.drawImage(bg, 0, 0, LOGICAL_W, LOGICAL_H);
+      const zoom = lerp(1.0, 1.18, this.zoomT);
+      const cw = bg.width / zoom;
+      const ch = bg.height / zoom;
+      const sx = (bg.width - cw) * 0.46;
+      const sy = (bg.height - ch) * 0.44;
+      ctx.drawImage(bg, sx, sy, cw, ch, 0, 0, LOGICAL_W, LOGICAL_H);
+
+      // Smooth optical shallow-DoF background softness when zoomed into macro close-up!
+      if (this.bgBlurCanvas && this.zoomT > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = this.zoomT * 0.58;
+        ctx.drawImage(this.bgBlurCanvas, 0, 0, LOGICAL_W, LOGICAL_H);
+        ctx.restore();
+      }
     } else {
-      const grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_H);
-      grad.addColorStop(0, "#3b2216");
-      grad.addColorStop(0.5, "#593522");
-      grad.addColorStop(1, "#2a170e");
-      ctx.fillStyle = grad;
+      ctx.fillStyle = "#2b170e";
       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
     }
 
-    // Warm diner spotlight centered on the hero table area
-    const spot = ctx.createRadialGradient(HERO_X, HERO_Y - 20, 40, HERO_X, HERO_Y, 340);
-    spot.addColorStop(0, "rgba(255, 224, 160, 0.16)");
-    spot.addColorStop(0.65, "rgba(255, 160, 80, 0.04)");
-    spot.addColorStop(1, "rgba(18, 9, 5, 0.42)");
-    ctx.fillStyle = spot;
+    // Soft warm key-light glow from upper-left matching bg_table.webp sunbeams
+    const keyGrad = ctx.createRadialGradient(
+      LOGICAL_W * 0.24,
+      LOGICAL_H * 0.30,
+      20,
+      LOGICAL_W * 0.24,
+      LOGICAL_H * 0.30,
+      LOGICAL_W * 0.92
+    );
+    const warmA = lerp(0.09, 0.12, this.zoomT);
+    keyGrad.addColorStop(0, `rgba(255, 200, 118, ${warmA.toFixed(3)})`);
+    keyGrad.addColorStop(0.6, `rgba(255, 170, 84, ${(warmA * 0.32).toFixed(3)})`);
+    keyGrad.addColorStop(1, "rgba(255, 170, 84, 0)");
+    ctx.fillStyle = keyGrad;
     ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+    // Smooth elliptical cinema vignette (0.34 in table -> 0.52 in close-up for crisp focus!)
+    const vigStr = lerp(0.34, 0.52, this.zoomT);
+    const vig = ctx.createRadialGradient(
+      LOGICAL_W * 0.5,
+      LOGICAL_H * 0.49,
+      LOGICAL_W * 0.30,
+      LOGICAL_W * 0.5,
+      LOGICAL_H * 0.5,
+      LOGICAL_H * 0.68
+    );
+    vig.addColorStop(0, "rgba(14, 6, 2, 0)");
+    vig.addColorStop(0.65, `rgba(14, 6, 2, ${(vigStr * 0.32).toFixed(3)})`);
+    vig.addColorStop(1, `rgba(12, 5, 2, ${vigStr.toFixed(3)})`);
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+    // Gentle top & bottom margin scrim for crystal-clear frosted HUD & caption legibility
+    const topScrim = ctx.createLinearGradient(0, 0, 0, LOGICAL_H * 0.22);
+    topScrim.addColorStop(0, `rgba(14, 6, 2, ${lerp(0.24, 0.34, this.zoomT).toFixed(3)})`);
+    topScrim.addColorStop(1, "rgba(14, 6, 2, 0)");
+    ctx.fillStyle = topScrim;
+    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H * 0.22);
+
+    const botScrim = ctx.createLinearGradient(0, LOGICAL_H * 0.72, 0, LOGICAL_H);
+    botScrim.addColorStop(0, "rgba(14, 6, 2, 0)");
+    botScrim.addColorStop(1, `rgba(12, 5, 2, ${lerp(0.28, 0.50, this.zoomT).toFixed(3)})`);
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, LOGICAL_H * 0.72, LOGICAL_W, LOGICAL_H * 0.28);
   }
 
-  _drawWaitingDishes(ctx) {
-    // Show upcoming dishes sitting in cozy depth-of-field around the upper table corners
-    const slots = [
-      { x: 92, y: 256, scale: 0.34 },
-      { x: 246, y: 238, scale: 0.33 },
-      { x: 76, y: 342, scale: 0.31 },
-      { x: 404, y: 332, scale: 0.31 },
-    ];
-    let slotCursor = 0;
-    for (let i = this.currentDishIndex + 1; i < DISHES.length; i++) {
-      const dish = DISHES[i];
-      const img = this.images[dish.id];
-      const slot = slots[slotCursor % slots.length];
-      slotCursor++;
-      if (!img) continue;
+  _renderDish(ctx, dishIndex, tf) {
+    const ds = this.dishStates[dishIndex];
+    if (!ds) return;
 
-      ctx.save();
-      ctx.translate(slot.x, slot.y);
-      ctx.globalAlpha = 0.84;
-
-      // Shadow + miniature ceramic plate
-      ctx.fillStyle = "rgba(15, 7, 3, 0.42)";
-      ctx.beginPath();
-      ctx.ellipse(0, 8, 52, 38, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      this._drawCeramicPlate(ctx, 0, 0, 49, 37, dish.plateColor, dish.plateRim);
-
-      const maxDim = 80;
-      const sc = Math.min(maxDim / img.width, maxDim / img.height);
-      ctx.drawImage(img, (-img.width * sc) / 2, (-img.height * sc) / 2 - 4, img.width * sc, img.height * sc);
-
-      // Soft warm steam wisp above waiting dish
-      ctx.globalAlpha = 0.25;
-      ctx.strokeStyle = "#fff3dc";
-      ctx.lineWidth = 3;
-      ctx.lineCap = "round";
-      const wave = Math.sin(this.time * 2.5 + i) * 5;
-      ctx.beginPath();
-      ctx.moveTo(-10, -24);
-      ctx.quadraticCurveTo(-10 + wave, -42, -6 - wave, -58);
-      ctx.stroke();
-
-      ctx.restore();
-    }
-  }
-
-  _drawCleanPlateTower(ctx) {
-    if (this.clearedCount === 0 && this.skewerTowerCount === 0) return;
+    const half = tf.drawSize * 0.5;
+    const sc = tf.shadowScale;
+    const isClearedNonFoil = ds.cleared && ds.cfg.mode !== "foil_bowl";
 
     ctx.save();
-    ctx.translate(TOWER_X, TOWER_Y);
+    ctx.globalAlpha = tf.alpha;
+    ctx.translate(tf.cx, tf.cy);
 
-    // Shadow on wood
-    ctx.fillStyle = "rgba(15, 7, 3, 0.45)";
-    ctx.beginPath();
-    ctx.ellipse(0, 14, 52, 22, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Keep directional lighting shadow offsets aligned in WORLD space (upper-left key -> lower-right cast shadow!)
+    const castDx = 11 * sc;
+    const castDy = 16 * sc;
+    const aoDx = 3.2 * sc;
+    const aoDy = 4.8 * sc;
 
-    // Stacked gleaming empty ceramic plates!
-    for (let i = 0; i < this.clearedCount; i++) {
-      const dish = DISHES[i];
-      const py = -i * 11;
-      ctx.fillStyle = dish?.plateRim || "#c94c38";
-      ctx.beginPath();
-      ctx.ellipse(0, py + 4, 46, 17, 0, 0, Math.PI * 2);
-      ctx.fill();
+    // 1. Persistent table oil/grease sheen underneath dish
+    if (ds.cfg.tableOilStrength > 0.01) {
+      ctx.save();
+      ctx.rotate(tf.rotRad);
+      ctx.drawImage(ds.stainCanvas, -half, -half, tf.drawSize, tf.drawSize);
+      ctx.restore();
+    }
 
-      ctx.fillStyle = dish?.plateColor || "#f5efe6";
-      ctx.beginPath();
-      ctx.ellipse(0, py, 46, 16, 0, 0, Math.PI * 2);
-      ctx.fill();
+    // 2. Bamboo stick cast shadow on walnut wood (for skewers & tanghulu)
+    if (ds.underShadowCanvas) {
+      ctx.save();
+      ctx.rotate(tf.rotRad);
+      ctx.drawImage(ds.underShadowCanvas, -half, -half, tf.drawSize, tf.drawSize);
+      ctx.restore();
+    }
 
-      // Spotless specular glint on top plate
-      if (i === this.clearedCount - 1) {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(-14, py - 2, 16, Math.PI * 1.1, Math.PI * 1.65);
-        ctx.stroke();
+    // 3. Dynamic Wide Soft Cast Shadow (toward bottom-right matching studio key light!)
+    if (!isClearedNonFoil) {
+      ctx.save();
+      ctx.translate(castDx, castDy);
+      ctx.rotate(tf.rotRad);
+      ctx.globalAlpha = tf.alpha * lerp(0.42, 0.48, this.zoomT);
+      ctx.drawImage(ds.shadowSoftCanvas, -half * 1.03, -half * 1.03, tf.drawSize * 1.06, tf.drawSize * 1.06);
+      ctx.restore();
+    }
+
+    // 4. Physical under-structure (charred bamboo sticks for skewers / clean stick for tanghulu)
+    if (ds.underCanvas) {
+      ctx.save();
+      ctx.rotate(tf.rotRad);
+      ctx.drawImage(ds.underCanvas, -half, -half, tf.drawSize, tf.drawSize);
+      ctx.restore();
+    }
+
+    // 5. Dynamic Tight AO Contact Shadow (sits cleanly BETWEEN sticks & meat so meat casts real shadow on sticks!)
+    if (!isClearedNonFoil) {
+      ctx.save();
+      ctx.translate(aoDx, aoDy);
+      ctx.rotate(tf.rotRad);
+      ctx.globalAlpha = tf.alpha * lerp(0.56, 0.64, this.zoomT);
+      ctx.drawImage(ds.shadowTightCanvas, -half * 1.006, -half * 1.006, tf.drawSize * 1.012, tf.drawSize * 1.012);
+      ctx.restore();
+    }
+
+    // 6. Main live 3D bitten dish canvas (or gleaming empty foil bowl!)
+    ctx.save();
+    ctx.rotate(tf.rotRad);
+    if (!isClearedNonFoil) {
+      ctx.drawImage(ds.dishCanvas, -half, -half, tf.drawSize, tf.drawSize);
+    }
+
+    // 7. Tanghulu radiating white-gold sugar-glass hairline cracks on intact berries
+    if (ds.cracksCanvas && !ds.cleared) {
+      ctx.drawImage(ds.cracksCanvas, -half, -half, tf.drawSize, tf.drawSize);
+    }
+
+    // 8. Settled real-cropped crumbs / faceted amber sugar-glass shards
+    ctx.drawImage(ds.crumbCanvas, -half, -half, tf.drawSize, tf.drawSize);
+
+    // 9. Live 60fps continuous 3D viscous drips & auto-bridged silky cheese pull strands!
+    if (!ds.cleared && (ds.drips.length > 0 || ds.strands.length > 0)) {
+      const workScale = tf.drawSize / WORK_SIZE;
+      ctx.save();
+      ctx.translate(-half, -half);
+      ctx.scale(workScale, workScale);
+      this._renderDishDrips(ctx, ds);
+      this._renderDishStrands(ctx, ds);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // Continuous smooth 3D meniscus tapered viscous drips (ZERO beaded circles!)
+  _renderDishDrips(ctx, ds) {
+    const cfg = ds.cfg;
+    for (let i = 0; i < ds.drips.length; i++) {
+      const dr = ds.drips[i];
+      const steps = 12;
+      const leftPts = [];
+      const rightPts = [];
+      const specPts = [];
+
+      const perpX = -dr.ny;
+      const perpY = dr.nx;
+
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps;
+        const wig = Math.sin(u * 4.4 + dr.wigglePhase) * 2.1 * SCALE * u;
+        const cx = dr.x + dr.nx * dr.len * u + perpX * wig;
+        const cy = dr.y + dr.ny * dr.len * u + perpY * wig;
+
+        // Swollen anchor -> slender viscous neck -> plump bulbous teardrop head!
+        const profile =
+          1.05 * Math.exp(-(((u - 0.05) / 0.24) ** 2)) +
+          0.36 * (1 - 0.28 * u) +
+          0.84 * Math.exp(-(((u - 0.90) / 0.14) ** 2));
+        const r = Math.max(1.1, dr.width * profile * 0.56);
+
+        leftPts.push([cx + perpX * r, cy + perpY * r]);
+        rightPts.push([cx - perpX * r, cy - perpY * r]);
+        specPts.push([cx - r * 0.32, cy - r * 0.30]);
       }
-    }
 
-    // Bamboo skewer cup on right of plate stack
-    if (this.skewerTowerCount > 0) {
-      ctx.save();
-      ctx.translate(46, -4);
-      // Bamboo skewers sticking proudly out
-      for (let s = 0; s < this.skewerTowerCount; s++) {
-        const ang = -0.35 + (s % 5) * 0.17;
-        ctx.save();
-        ctx.rotate(ang);
-        ctx.strokeStyle = "#e8c488";
-        ctx.lineWidth = 3;
+      const traceDrip = (ox, oy) => {
         ctx.beginPath();
-        ctx.moveTo(0, 4);
-        ctx.lineTo(0, -48 - (s % 2) * 8);
-        ctx.stroke();
-        ctx.restore();
-      }
-      // Wooden skewer cup body
-      ctx.fillStyle = "#8a532d";
-      ctx.strokeStyle = "#472713";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-14, -8, 28, 30, 6);
+        ctx.moveTo(leftPts[0][0] + ox, leftPts[0][1] + oy);
+        for (let k = 1; k < leftPts.length; k++) {
+          ctx.lineTo(leftPts[k][0] + ox, leftPts[k][1] + oy);
+        }
+        // Smooth round teardrop cap
+        const tipX = dr.x + dr.nx * dr.len + ox;
+        const tipY = dr.y + dr.ny * dr.len + oy;
+        ctx.quadraticCurveTo(tipX + dr.nx * dr.width * 0.45, tipY + dr.ny * dr.width * 0.45, rightPts[steps][0] + ox, rightPts[steps][1] + oy);
+        for (let k = steps - 1; k >= 0; k--) {
+          ctx.lineTo(rightPts[k][0] + ox, rightPts[k][1] + oy);
+        }
+        ctx.closePath();
+      };
+
+      // Directional drop shadow onto wood/food
+      traceDrip(2.4, 3.2);
+      ctx.fillStyle = "rgba(22, 10, 4, 0.34)";
       ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
 
-    // Tiny clean badge under tower
-    ctx.fillStyle = "rgba(255, 224, 102, 0.95)";
-    ctx.font = "700 13px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(`✨光盘 ×${this.clearedCount}`, 0, 32);
-
-    ctx.restore();
-  }
-
-  _drawHeroDish(ctx) {
-    const dish = DISHES[this.currentDishIndex];
-    if (!dish) return;
-
-    const slideEase = easeOutBack(this.dishSlideT);
-    const offsetX = (1 - slideEase) * -280;
-    const offsetY = (1 - slideEase) * -120;
-    const hoverBob = Math.sin(this.time * 3.1) * 3.5;
-
-    ctx.save();
-    ctx.translate(HERO_X + offsetX, HERO_Y + offsetY + hoverBob);
-
-    // Reward-only pulsing rhythm halo (Dish 2+)
-    if (this.rhythmActive && !this.isHoldingSlurp && !this.isHoldingStretch) {
-      const sweet = this.isInRhythmSweetSpot();
-      const ringRadius = HERO_PLATE_R + 12 + this.rhythmPhase * 28;
-      ctx.save();
-      ctx.strokeStyle = this.feverTimeLeft > 0
-        ? "rgba(128, 237, 255, 0.85)"
-        : sweet
-        ? "rgba(255, 224, 102, 0.95)"
-        : "rgba(255, 200, 130, 0.34)";
-      ctx.lineWidth = sweet || this.feverTimeLeft > 0 ? 6 : 3;
-      ctx.beginPath();
-      ctx.ellipse(0, 6, ringRadius, ringRadius * 0.78, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Warm shadow under plate
-    ctx.fillStyle = "rgba(12, 5, 2, 0.5)";
-    ctx.beginPath();
-    ctx.ellipse(4, 24, HERO_PLATE_R * 0.96, HERO_PLATE_R * 0.74, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Ceramic serving plate (skip plate for tin-foil squid since it sits in its own foil boat!)
-    if (dish.id !== "squid") {
-      this._drawCeramicPlate(ctx, 0, 8, HERO_PLATE_R, HERO_PLATE_R * 0.77, dish.plateColor, dish.plateRim);
-    }
-
-    // Mouth-Cam 2.5D spring scale on the hero dish itself
-    const scale = this.dishScaleSpring * (this.isHoldingStretch ? 1.05 + this.stretchProgress * 0.06 : 1);
-    ctx.save();
-    ctx.scale(scale, scale);
-    ctx.drawImage(this.dishCanvas, -DISH_DRAW_SIZE / 2, -DISH_DRAW_SIZE / 2 - 4, DISH_DRAW_SIZE, DISH_DRAW_SIZE);
-    ctx.restore();
-
-    // First-screen zero-menu pulsing prompt before Bite #1
-    if (!this.hasFirstBite) {
-      const pulse = 1 + Math.sin(this.time * 5.2) * 0.06;
-      ctx.save();
-      ctx.translate(0, -142);
-      ctx.scale(pulse, pulse);
-      this._drawPillBubble(ctx, "👆 点一下，咔哧开炫！", "#ff5938", "#fff9ed", 20);
-      ctx.restore();
-    } else if (dish.mode === "stretch" && !this.isHoldingStretch && this.biteIndex === 0) {
-      const pulse = 1 + Math.sin(this.time * 4.8) * 0.05;
-      ctx.save();
-      ctx.translate(0, -142);
-      ctx.scale(pulse, pulse);
-      this._drawPillBubble(ctx, "👇 长按拉起黄金芝士丝！", "#e09f1f", "#fffdf5", 17);
-      ctx.restore();
-    } else if (dish.mode === "slurp" && !this.isHoldingSlurp && this.slurpProgress < 15) {
-      const pulse = 1 + Math.sin(this.time * 4.8) * 0.05;
-      ctx.save();
-      ctx.translate(0, -142);
-      ctx.scale(pulse, pulse);
-      this._drawPillBubble(ctx, "👇 长按屏幕 · 疯狂吸溜粉丝！", "#d96528", "#fffdf5", 17);
-      ctx.restore();
-    }
-
-    // Slurp progress ring around Dish 4
-    if (dish.mode === "slurp") {
-      const pct = clamp(this.slurpProgress / 100, 0, 1);
-      ctx.save();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.arc(0, 0, 146, -Math.PI / 2, Math.PI * 1.5);
-      ctx.stroke();
-
-      ctx.strokeStyle = "#ffd166";
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.arc(0, 0, 146, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    ctx.restore();
-  }
-
-  _drawCeramicPlate(ctx, cx, cy, rx, ry, fill, rim) {
-    ctx.save();
-    ctx.fillStyle = rim;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 5, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx * 0.96, ry * 0.95, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = rim;
-    ctx.lineWidth = 3;
-    ctx.globalAlpha = 0.45;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx * 0.78, ry * 0.76, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Subtle porcelain gloss
-    ctx.globalAlpha = 0.35;
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx * 0.87, ry * 0.86, 0, Math.PI * 1.12, Math.PI * 1.48);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  _drawCheesePullStrands(ctx) {
-    const p = clamp(this.stretchProgress, 0, 1);
-    const liftY = HERO_Y - 35 - p * 170;
-    const isGold = p >= 0.58 && p <= 0.92;
-
-    ctx.save();
-    // 3 thick glistening golden Bezier cheese strands
-    const offsets = [-34, 0, 32];
-    offsets.forEach((ox, idx) => {
-      const startX = HERO_X + ox * 0.8;
-      const startY = HERO_Y + 6;
-      const endX = HERO_X + ox * (0.28 + 0.1 * Math.sin(this.time * 12 + idx));
-      const endY = liftY;
-      const ctrlX = (startX + endX) / 2 + Math.sin(this.time * 8 + idx * 2) * 14;
-      const ctrlY = (startY + endY) / 2 + 12;
-
-      // Outer golden cheddar strand
-      ctx.strokeStyle = isGold ? "#ffe066" : "#f6b93b";
-      ctx.lineWidth = Math.max(5, (15 - p * 6) * (idx === 1 ? 1.25 : 0.85));
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
-      ctx.stroke();
-
-      // Glossy specular highlight ribbon
-      ctx.strokeStyle = "#fff8d6";
-      ctx.lineWidth = Math.max(2, (5 - p * 2));
-      ctx.beginPath();
-      ctx.moveTo(startX - 2, startY);
-      ctx.quadraticCurveTo(ctrlX - 3, ctrlY, endX - 2, endY);
-      ctx.stroke();
-    });
-
-    // Tension bar right above pulled cheese
-    const barW = 190;
-    const barH = 18;
-    const bx = HERO_X - barW / 2;
-    const by = liftY - 46;
-
-    ctx.fillStyle = "rgba(28, 16, 10, 0.82)";
-    ctx.beginPath();
-    ctx.roundRect(bx - 4, by - 4, barW + 8, barH + 8, 12);
-    ctx.fill();
-
-    // Gold sweet zone marker (58% - 92%)
-    ctx.fillStyle = "rgba(255, 214, 64, 0.35)";
-    ctx.fillRect(bx + barW * 0.58, by, barW * 0.34, barH);
-    ctx.strokeStyle = "#ffe066";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(bx + barW * 0.58, by, barW * 0.34, barH);
-
-    // Live fill
-    ctx.fillStyle = isGold ? "#ffe066" : "#ff9f1c";
-    ctx.beginPath();
-    ctx.roundRect(bx, by, barW * p, barH, 8);
-    ctx.fill();
-
-    ctx.fillStyle = isGold ? "#ffe066" : "#fff5e4";
-    ctx.font = "800 16px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(isGold ? "✨ 松手爆拉!!" : "🧀 拉丝蓄力中...", HERO_X, by - 10);
-    ctx.restore();
-  }
-
-  _drawVermicelliSlurp(ctx) {
-    ctx.save();
-    // 6 glossy animated vermicelli noodles slurping upward toward mouth-cam!
-    for (let i = 0; i < 6; i++) {
-      const baseX = HERO_X + (i - 2.5) * 26;
-      const baseY = HERO_Y + 20 + Math.sin(this.time * 18 + i) * 10;
-      const mouthX = HERO_X + (i - 2.5) * 10;
-      const mouthY = HERO_Y + 190; // Slurped right into viewer POV bottom mouth edge
-      const wave1 = Math.sin(this.time * 24 + i * 1.4) * 22;
-      const wave2 = Math.cos(this.time * 21 + i * 1.9) * 18;
-
-      ctx.strokeStyle = "rgba(255, 224, 150, 0.85)";
-      ctx.lineWidth = 5;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(baseX, baseY);
-      ctx.bezierCurveTo(baseX + wave1, baseY + 60, mouthX + wave2, baseY + 120, mouthX, mouthY);
-      ctx.stroke();
-
-      ctx.strokeStyle = "rgba(255, 252, 235, 0.9)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(baseX - 1, baseY);
-      ctx.bezierCurveTo(baseX + wave1 - 1, baseY + 60, mouthX + wave2 - 1, baseY + 120, mouthX - 1, mouthY);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  _drawColaPourEffect(ctx) {
-    const p = clamp(this.colaDrinkProgress, 0, 1);
-    const cola = this.images.prop_cola;
-    ctx.save();
-    // Lift frothy cola mug up into POV foreground with fizz bubbles
-    const cx = lerp(388, HERO_X + 20, easeOutCubic(p));
-    const cy = lerp(700, HERO_Y + 15, easeOutCubic(p));
-    const tilt = -0.32 * p;
-    ctx.translate(cx, cy);
-    ctx.rotate(tilt);
-    const sc = 0.65 + p * 0.35;
-    ctx.scale(sc, sc);
-    if (cola) {
-      ctx.drawImage(cola, -cola.width / 2, -cola.height / 2);
-    }
-    ctx.restore();
-
-    // Circular drink progress ring around center
-    ctx.save();
-    ctx.strokeStyle = "rgba(144, 241, 239, 0.95)";
-    ctx.lineWidth = 8;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(HERO_X + 10, HERO_Y + 15, 92, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
-    ctx.stroke();
-
-    this._drawPillBubble(ctx, "🧊 吨！吨！吨！", "#00b4d8", "#ffffff", 22, HERO_X + 10, HERO_Y - 102);
-    ctx.restore();
-  }
-
-  _drawSpotlessVictoryTable(ctx) {
-    ctx.save();
-    // Gleaming reflection sparkles on the empty clean wooden table!
-    const pulse = 0.75 + Math.sin(this.time * 4) * 0.25;
-    ctx.translate(HERO_X, HERO_Y);
-
-    ctx.fillStyle = `rgba(255, 240, 180, ${0.14 * pulse})`;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 165, 115, -0.15, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Draw 4 gleaming star sparkles
-    [
-      [-70, -35, 18],
-      [68, -22, 14],
-      [-20, 48, 12],
-      [42, 42, 16],
-    ].forEach(([sx, sy, sr], idx) => {
-      const s = sr * (0.7 + 0.35 * Math.sin(this.time * 5 + idx * 1.5));
-      this._drawFourPointStar(ctx, sx, sy, s, "#fff6cc");
-    });
-
-    this._drawPillBubble(ctx, "✨ 全桌光盘 · 桌面反光太治愈了！", "#f59e0b", "#fffef8", 20, 0, -10);
-    ctx.restore();
-  }
-
-  _drawPackedBentoReveal(ctx) {
-    const t = easeOutBack(this.packAnimT);
-    ctx.save();
-    ctx.translate(HERO_X, HERO_Y);
-    ctx.scale(t, t);
-
-    // Cute warm kraft-paper takeaway bento box with ribbon ("粒米不浪费")
-    ctx.fillStyle = "rgba(15, 7, 3, 0.45)";
-    ctx.beginPath();
-    ctx.ellipse(0, 56, 122, 34, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#e2b07a";
-    ctx.strokeStyle = "#6c3f1d";
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.roundRect(-105, -52, 210, 108, 18);
-    ctx.fill();
-    ctx.stroke();
-
-    // Kraft lid
-    ctx.fillStyle = "#f0c896";
-    ctx.beginPath();
-    ctx.roundRect(-114, -68, 228, 42, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    // Red cozy ribbon + sticker
-    ctx.fillStyle = "#d94130";
-    ctx.fillRect(-18, -68, 36, 124);
-    ctx.fillStyle = "#fff8eb";
-    ctx.beginPath();
-    ctx.roundRect(-64, -10, 128, 36, 10);
-    ctx.fill();
-    ctx.fillStyle = "#9c281c";
-    ctx.font = "800 16px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("📦 粒米不浪费", 0, 14);
-
-    ctx.restore();
-  }
-
-  _drawFlyingProps(ctx) {
-    for (const fp of this.flyingProps) {
-      ctx.save();
-      ctx.translate(fp.x, fp.y);
-      if (fp.type === "plate") {
-        const sc = lerp(0.95, 0.34, easeOutCubic(fp.t));
-        ctx.scale(sc, sc);
-        this._drawCeramicPlate(ctx, 0, 0, 130, 92, fp.plateColor, fp.plateRim);
-      } else if (fp.type === "skewer") {
-        ctx.rotate(fp.rot);
-        ctx.strokeStyle = "#f0cb8b";
-        ctx.lineWidth = 5;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(-42, 0);
-        ctx.lineTo(42, 0);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
-
-  _drawSteam(ctx) {
-    if (this.victoryReveal || this.packedUpReveal) return;
-    ctx.save();
-    for (const w of this.steamWisps) {
-      const a = Math.sin(w.life * Math.PI) * 0.16;
-      if (a <= 0.005) continue;
-      const grad = ctx.createRadialGradient(w.x, w.y, 2, w.x, w.y, w.r);
-      grad.addColorStop(0, `rgba(255, 246, 232, ${a})`);
-      grad.addColorStop(1, "rgba(255, 246, 232, 0)");
+      // Rich glossy translucent liquid gradient body
+      const grad = ctx.createLinearGradient(dr.x, dr.y, dr.x + dr.nx * dr.len, dr.y + dr.ny * dr.len);
+      grad.addColorStop(0, cfg.dripDeep || "rgba(198, 96, 16, 0.9)");
+      grad.addColorStop(0.55, cfg.dripBody || "rgba(255, 180, 38, 0.92)");
+      grad.addColorStop(1, cfg.dripDeep || "rgba(198, 96, 16, 0.92)");
+      traceDrip(0, 0);
       ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
       ctx.fill();
+
+      // Razor-thin continuous wet specular highlight ridge!
+      ctx.beginPath();
+      for (let k = 1; k < specPts.length; k++) {
+        if (k === 1) ctx.moveTo(specPts[k][0], specPts[k][1]);
+        else ctx.lineTo(specPts[k][0], specPts[k][1]);
+      }
+      ctx.strokeStyle = cfg.dripSpec || "rgba(255, 250, 224, 0.92)";
+      ctx.lineWidth = Math.max(0.85, dr.width * 0.2);
+      ctx.lineCap = "round";
+      ctx.stroke();
+
+      // Pinpoint glossy light bead on the teardrop bulb
+      const tipX = dr.x + dr.nx * (dr.len * 0.90) - dr.width * 0.16;
+      const tipY = dr.y + dr.ny * (dr.len * 0.90) - dr.width * 0.16;
+      ctx.fillStyle = cfg.dripSpec || "rgba(255, 252, 232, 0.95)";
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, Math.max(0.9, dr.width * 0.2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Silky translucent stretched cheese pull strands bridging bite concavities (拉丝!)
+  _renderDishStrands(ctx, ds) {
+    const cfg = ds.cfg;
+    for (let i = 0; i < ds.strands.length; i++) {
+      const st = ds.strands[i];
+      const wobble = Math.sin(this.time * 4.5 + st.wobblePhase) * st.wobbleAmp * Math.exp(-st.age * 0.9);
+      const sag = st.sag + Math.min(10 * SCALE, st.age * 0.9) + wobble;
+
+      for (let sub = 0; sub < st.subFilaments; sub++) {
+        const subOff = (sub - (st.subFilaments - 1) * 0.5) * 4.5 * SCALE;
+        const x1 = st.x1 + subOff;
+        const y1 = st.y1 + subOff * 0.5;
+        const x2 = st.x2 - subOff * 0.6;
+        const y2 = st.y2 + subOff * 0.5;
+        const cx = (x1 + x2) * 0.5;
+        const cy = (y1 + y2) * 0.5 + sag + sub * 3.5 * SCALE;
+        const wEnd = st.baseWidth * (sub === 0 ? 1.0 : 0.55);
+
+        this._drawElasticStrandRibbon(
+          ctx,
+          x1,
+          y1,
+          cx,
+          cy,
+          x2,
+          y2,
+          wEnd,
+          cfg.strandColor,
+          cfg.strandDeep,
+          cfg.strandSpec,
+          5.0,
+          6.8
+        );
+      }
+    }
+  }
+
+  // Live finger-drag stretchy cheese / glossy garlic-oil vermicelli strands!
+  _renderActiveDragStrands(ctx) {
+    const d = this._drag;
+    const dish = DISHES[d.dishIndex];
+    const cfg = dish.biteCfg;
+    const pullDist = Math.hypot(d.curLogX - d.startLogX, d.curLogY - d.startLogY);
+    if (pullDist < 6) return;
+
+    const tension = clamp(pullDist / DRAG_SNAP_DIST, 0, 1);
+    const origin = this._workToLogical(d.dishIndex, d.anchorWorkX, d.anchorWorkY);
+
+    ctx.save();
+    for (let i = 0; i < d.strands.length; i++) {
+      const s = d.strands[i];
+      const x1 = origin.x + s.offX;
+      const y1 = origin.y + s.offY;
+      const x2 = d.curLogX + s.tipOffX * (1 - tension * 0.4);
+      const y2 = d.curLogY + s.tipOffY * (1 - tension * 0.4);
+      const vib = Math.sin(this.time * 16 + s.phase) * (1.2 + tension * 2.2);
+      const sag = pullDist * s.sagFactor * (1 - tension * 0.42) + vib;
+      const cx = (x1 + x2) * 0.5;
+      const cy = (y1 + y2) * 0.5 + sag;
+      // Thins realistically as tension stretches!
+      const wEnd = s.thickness * (1.15 - tension * 0.35);
+
+      this._drawElasticStrandRibbon(
+        ctx,
+        x1,
+        y1,
+        cx,
+        cy,
+        x2,
+        y2,
+        wEnd,
+        cfg.strandColor || "rgba(255, 200, 52, 0.9)",
+        cfg.strandDeep || "rgba(220, 120, 20, 0.78)",
+        cfg.strandSpec || "rgba(255, 252, 232, 0.96)",
+        6.5,
+        9.0
+      );
     }
     ctx.restore();
   }
 
-  _drawParticles(ctx) {
+  // Draws one continuous flared-anchor -> gossamer-waist 3D elastic filament ribbon (ZERO stepping!)
+  _drawElasticStrandRibbon(ctx, x1, y1, cx, cy, x2, y2, wEnd, bodyCol, deepCol, specCol, shOx, shOy) {
+    const steps = 14;
+    const leftPts = [];
+    const rightPts = [];
+    const specPts = [];
+
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const omt = 1 - t;
+      const px = omt * omt * x1 + 2 * omt * t * cx + t * t * x2;
+      const py = omt * omt * y1 + 2 * omt * t * cy + t * t * y2;
+      // Tangent vector of quadratic Bézier
+      const tx = 2 * omt * (cx - x1) + 2 * t * (x2 - cx);
+      const ty = 2 * omt * (cy - y1) + 2 * t * (y2 - cy);
+      const tl = Math.hypot(tx, ty) || 1;
+      const nx = -ty / tl;
+      const ny = tx / tl;
+
+      // Classic mozzarella pull profile: flared webbed anchors, silky pinched waist!
+      const pinch = 0.16 + 0.84 * Math.pow(Math.abs(2 * t - 1), 1.65);
+      const r = Math.max(0.55, wEnd * pinch);
+
+      leftPts.push([px + nx * r, py + ny * r]);
+      rightPts.push([px - nx * r, py - ny * r]);
+      specPts.push([px + nx * r * 0.25 - 0.35, py + ny * r * 0.25 - 0.35]);
+    }
+
+    const traceRibbon = (ox, oy) => {
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0][0] + ox, leftPts[0][1] + oy);
+      for (let k = 1; k <= steps; k++) ctx.lineTo(leftPts[k][0] + ox, leftPts[k][1] + oy);
+      for (let k = steps; k >= 0; k--) ctx.lineTo(rightPts[k][0] + ox, rightPts[k][1] + oy);
+      ctx.closePath();
+    };
+
+    // Soft cast shadow onto wood/food underneath
+    traceRibbon(shOx, shOy);
+    ctx.fillStyle = "rgba(20, 9, 4, 0.24)";
+    ctx.fill();
+
+    // Translucent golden amber body gradient
+    const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+    grad.addColorStop(0, deepCol || "rgba(218, 122, 20, 0.85)");
+    grad.addColorStop(0.5, bodyCol || "rgba(255, 200, 56, 0.88)");
+    grad.addColorStop(1, deepCol || "rgba(218, 122, 20, 0.85)");
+    traceRibbon(0, 0);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Razor-thin silky wet specular highlight filament!
+    ctx.beginPath();
+    for (let k = 0; k <= steps; k++) {
+      if (k === 0) ctx.moveTo(specPts[k][0], specPts[k][1]);
+      else ctx.lineTo(specPts[k][0], specPts[k][1]);
+    }
+    ctx.strokeStyle = specCol || "rgba(255, 252, 232, 0.94)";
+    ctx.lineWidth = Math.max(0.65, wEnd * 0.24);
+    ctx.lineCap = "round";
+    ctx.stroke();
+  }
+
+  // Delicate low-frequency curling warm rising steam (strictly alpha <= 0.19, ZERO steam on cold tanghulu!)
+  _renderSteam(ctx) {
     ctx.save();
-    for (const p of this.particles) {
+    ctx.globalCompositeOperation = "screen";
+    ctx.lineCap = "round";
+
+    const heatBoost = 1 + (this.heat / 100) * 0.22;
+
+    if (this.zoomT > 0.35 && this.activeDishIndex >= 0) {
+      // Close-Up Mode: anchor rising warm wisps directly to freshly bitten hot cross-sections!
+      const ds = this.dishStates[this.activeDishIndex];
+      const dish = DISHES[this.activeDishIndex];
+      if (ds && !ds.cleared && !dish.isCold && ds.cfg.steamStrength > 0.01) {
+        const tf = this._getDishTransform(this.activeDishIndex);
+        const vis = clamp((this.zoomT - 0.35) / 0.45, 0, 1);
+        const cliffPts = ds.cliffPoints;
+        const maxWisps = cliffPts.length > 0 ? 9 : 6;
+
+        for (let i = 0; i < maxWisps; i++) {
+          const sw = this.steamWisps[i];
+          let baseX = tf.cx + (i - (maxWisps - 1) * 0.5) * 32;
+          let baseY = tf.cy - 22 + Math.sin(i * 1.9) * 34;
+
+          if (cliffPts.length > 0) {
+            const cp = cliffPts[(sw.anchorIdx * 7 + i * 3) % cliffPts.length];
+            const lp = this._workToLogical(this.activeDishIndex, cp.x, cp.y);
+            baseX = lp.x;
+            baseY = lp.y;
+          }
+
+          this._drawSingleSteamRibbon(
+            ctx,
+            baseX,
+            baseY,
+            sw,
+            ds.cfg.steamStrength * vis * heatBoost * (cliffPts.length > 0 ? 1.05 : 0.72),
+            1.15
+          );
+        }
+      }
+    }
+
+    if (this.zoomT < 0.65) {
+      // Table Overview Mode: gentle warm steam above the 4 hot, non-cleared dishes (never tanghulu!)
+      const tableVis = clamp(1 - this.zoomT * 1.7, 0, 1);
+      for (let di = 0; di < DISHES.length; di++) {
+        const dish = DISHES[di];
+        const ds = this.dishStates[di];
+        if (dish.isCold || !ds || ds.cleared) continue;
+        const tl = dish.tableLayout;
+        for (let k = 0; k < 3; k++) {
+          const sw = this.steamWisps[(di * 3 + k) % this.steamWisps.length];
+          const bx = tl.cx + (k - 1) * (tl.steamW * 0.34);
+          const by = tl.cy - 18;
+          this._drawSingleSteamRibbon(ctx, bx, by, sw, 0.13 * tableVis * heatBoost, 0.64);
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _drawSingleSteamRibbon(ctx, baseX, baseY, sw, peakAlpha, sizeScale) {
+    const fade = Math.sin(sw.t * Math.PI);
+    const alpha = Math.min(0.185, peakAlpha * fade * fade);
+    if (alpha < 0.006) return;
+
+    const h = sw.height * sizeScale;
+    const rise = sw.t * h;
+    const segLen = h * 0.56;
+    const yStart = baseY - rise * 0.35;
+    const yEnd = yStart - segLen;
+    const steps = 8;
+
+    ctx.beginPath();
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      const x =
+        baseX +
+        Math.sin((sw.t + u * 0.7) * Math.PI * sw.freq + sw.seed) * sw.amp * sizeScale * (0.35 + 0.65 * u) +
+        u * 9 * sizeScale;
+      const y = lerp(yStart, yEnd, u);
+      if (s === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+
+    const grad = ctx.createLinearGradient(baseX, yStart, baseX, yEnd);
+    grad.addColorStop(0, "rgba(255, 248, 236, 0)");
+    grad.addColorStop(0.35, `rgba(255, 248, 236, ${alpha.toFixed(3)})`);
+    grad.addColorStop(0.72, `rgba(255, 248, 236, ${(alpha * 0.62).toFixed(3)})`);
+    grad.addColorStop(1, "rgba(255, 248, 236, 0)");
+
+    // Soft outer warm halo
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = sw.width * sizeScale * (0.85 + 0.55 * sw.t);
+    ctx.stroke();
+
+    // Fine silky inner tendril
+    ctx.lineWidth = sw.width * sizeScale * 0.34;
+    ctx.stroke();
+  }
+
+  // Exact frosted-glass dish name capsules from ui_table_mockup.png (and subtle ✓ 已光盘 when cleared!)
+  _renderTableDishPills(ctx, alpha) {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    for (let i = 0; i < DISHES.length; i++) {
+      const dish = DISHES[i];
+      const ds = this.dishStates[i];
+      const tl = dish.tableLayout;
+      const cleared = Boolean(ds?.cleared);
+      const started = Boolean(ds && ds.bites > 0 && !cleared);
+      const label = cleared ? "✓ 已光盘" : dish.shortName;
+
+      ctx.font = '600 11.5px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif';
+      const tw = ctx.measureText(label).width;
+      const pillW = tw + (cleared ? 22 : 26);
+      const pillH = 22;
+      const x0 = tl.cx - pillW * 0.5;
+      const y0 = tl.pillY - pillH * 0.5;
+      const r = 11;
+
+      // Grounding soft drop shadow
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 3, 1, 0.36)";
+      this._roundRect(ctx, x0, y0 + 2.5, pillW, pillH, r);
+      ctx.fill();
+
+      // Translucent espresso frosted body (muted sage-tinted dark when cleared!)
+      ctx.fillStyle = cleared ? "rgba(22, 26, 20, 0.58)" : "rgba(18, 10, 5, 0.64)";
+      this._roundRect(ctx, x0, y0, pillW, pillH, r);
+      ctx.fill();
+
+      // Top-edge delicate glass sheen
+      const sheenGrad = ctx.createLinearGradient(x0, y0, x0, y0 + pillH * 0.55);
+      sheenGrad.addColorStop(0, "rgba(255, 246, 232, 0.12)");
+      sheenGrad.addColorStop(1, "rgba(255, 246, 232, 0)");
+      ctx.fillStyle = sheenGrad;
+      this._roundRect(ctx, x0, y0, pillW, pillH, r);
+      ctx.fill();
+
+      // Delicate hairline rim border
+      ctx.strokeStyle = cleared ? "rgba(186, 218, 178, 0.30)" : "rgba(255, 234, 202, 0.30)";
+      ctx.lineWidth = 0.85;
+      this._roundRect(ctx, x0 + 0.4, y0 + 0.4, pillW - 0.8, pillH - 0.8, r);
+      ctx.stroke();
+
+      // Tiny golden partial-eaten underline when player already took bites and switched dishes!
+      if (started && ds) {
+        const prog = clamp(1 - ds.remainingRatio, 0.08, 0.95);
+        const barW = (pillW - 18) * prog;
+        ctx.fillStyle = "rgba(255, 198, 92, 0.78)";
+        this._roundRect(ctx, x0 + 9, y0 + pillH - 2.6, barW, 1.6, 1);
+        ctx.fill();
+      }
+
+      if (cleared) {
+        ctx.fillStyle = "rgba(210, 232, 204, 0.84)";
+        ctx.fillText(label, tl.cx, tl.pillY + 0.5);
+      } else {
+        // Warm amber indicator dot
+        ctx.fillStyle = started ? "rgba(255, 214, 102, 0.98)" : "rgba(255, 194, 92, 0.92)";
+        ctx.beginPath();
+        ctx.arc(x0 + 9.5, tl.pillY, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(255, 248, 238, 0.96)";
+        ctx.fillText(label, tl.cx + 3.5, tl.pillY + 0.5);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  _renderParticles(ctx) {
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
       ctx.save();
       ctx.globalAlpha = p.alpha;
       ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      ctx.fillStyle = p.color;
 
-      if (p.shape === "diamond") {
+      if (p.kind === "crumbChip") {
+        const s = p.chip.size * p.scale;
+        ctx.rotate(p.rot);
+        ctx.drawImage(p.chip.canvas, -s * 0.5, -s * 0.5, s, s);
+      } else if (p.kind === "glassShard") {
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.tint;
+        ctx.strokeStyle = "rgba(255, 246, 212, 0.92)";
+        ctx.lineWidth = 0.85;
         ctx.beginPath();
-        ctx.moveTo(0, -p.size);
-        ctx.lineTo(p.size * 0.72, 0);
-        ctx.lineTo(0, p.size);
-        ctx.lineTo(-p.size * 0.72, 0);
+        for (let k = 0; k < p.poly.length; k++) {
+          if (k === 0) ctx.moveTo(p.poly[k][0], p.poly[k][1]);
+          else ctx.lineTo(p.poly[k][0], p.poly[k][1]);
+        }
         ctx.closePath();
         ctx.fill();
-      } else if (p.shape === "bubble") {
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = 2;
+        ctx.stroke();
+        // Crisp bright candy glint edge
+        ctx.strokeStyle = "rgba(255, 255, 250, 0.96)";
+        ctx.beginPath();
+        ctx.moveTo(p.poly[0][0], p.poly[0][1]);
+        ctx.lineTo(p.poly[1][0], p.poly[1][1]);
+        ctx.stroke();
+      } else if (p.kind === "oilDrop") {
+        ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255, 252, 236, 0.92)";
+        ctx.beginPath();
+        ctx.arc(-p.size * 0.3, -p.size * 0.3, p.size * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === "bubble") {
+        ctx.strokeStyle = "rgba(205, 248, 255, 0.85)";
+        ctx.fillStyle = "rgba(155, 236, 255, 0.22)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
-      } else if (p.shape === "drop") {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
         ctx.beginPath();
-        ctx.arc(0, 0, p.size * 0.85, 0, Math.PI * 2);
+        ctx.arc(-p.size * 0.3, -p.size * 0.3, p.size * 0.28, 0, Math.PI * 2);
         ctx.fill();
-      } else {
+      } else if (p.kind === "iceCrystal" || p.kind === "goldSpark") {
+        ctx.rotate(p.rot);
+        const s = p.size;
+        ctx.fillStyle = p.kind === "iceCrystal" ? "rgba(186, 246, 255, 0.92)" : "rgba(255, 224, 128, 0.95)";
         ctx.beginPath();
-        ctx.roundRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.78, 2);
+        ctx.moveTo(0, -s);
+        ctx.lineTo(s * 0.55, 0);
+        ctx.lineTo(0, s);
+        ctx.lineTo(-s * 0.55, 0);
+        ctx.closePath();
         ctx.fill();
       }
+
       ctx.restore();
     }
-    ctx.restore();
   }
 
-  _drawAtmosphereOverlays(ctx) {
-    // 1. Warm spicy/greasy vignette when heat > 55%
-    if (this.heat > 55 && this.feverTimeLeft <= 0) {
-      const intensity = clamp((this.heat - 55) / 45, 0, 1);
-      const pulse = 0.75 + 0.25 * Math.sin(this.time * 7);
-      const vg = ctx.createRadialGradient(LOGICAL_W / 2, LOGICAL_H / 2, 160, LOGICAL_W / 2, LOGICAL_H / 2, 540);
-      vg.addColorStop(0, "rgba(255, 80, 30, 0)");
-      vg.addColorStop(1, `rgba(235, 58, 20, ${0.42 * intensity * pulse})`);
-      ctx.fillStyle = vg;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-    }
-
-    // 2. Cute spicy fire puff flash (no gross vomiting!)
-    if (this.spicyPuffTime > 0) {
-      ctx.save();
-      ctx.globalAlpha = clamp(this.spicyPuffTime * 1.4, 0, 0.75);
-      const fg = ctx.createRadialGradient(HERO_X, LOGICAL_H - 120, 20, HERO_X, LOGICAL_H - 120, 220);
-      fg.addColorStop(0, "rgba(255, 220, 90, 0.9)");
-      fg.addColorStop(0.5, "rgba(255, 90, 20, 0.5)");
-      fg.addColorStop(1, "rgba(255, 50, 10, 0)");
-      ctx.fillStyle = fg;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-      ctx.restore();
-    }
-
-    // 3. Icy Sparkling FEVER frame & wave wash!
+  _renderAtmosphericOverlays(ctx) {
+    // 1. Subtle glacial rim glow during FEVER (keeps 100% center food crystal clear!)
     if (this.feverTimeLeft > 0 || this.feverFlash > 0) {
-      const a = Math.max(this.feverFlash * 0.75, this.feverTimeLeft > 0 ? 0.42 : 0);
-      const ig = ctx.createRadialGradient(LOGICAL_W / 2, LOGICAL_H / 2, 175, LOGICAL_W / 2, LOGICAL_H / 2, 540);
-      ig.addColorStop(0, "rgba(120, 240, 255, 0)");
-      ig.addColorStop(1, `rgba(56, 217, 245, ${a})`);
-      ctx.fillStyle = ig;
+      const pulse = 0.55 + 0.45 * Math.sin(this.time * 5.2);
+      const edgeA = Math.min(0.32, (this.feverTimeLeft > 0 ? 0.14 + 0.06 * pulse : 0) + this.feverFlash * 0.24);
+      const grad = ctx.createRadialGradient(
+        LOGICAL_W * 0.5,
+        LOGICAL_H * 0.48,
+        LOGICAL_W * 0.36,
+        LOGICAL_W * 0.5,
+        LOGICAL_H * 0.5,
+        LOGICAL_H * 0.62
+      );
+      grad.addColorStop(0, "rgba(120, 236, 255, 0)");
+      grad.addColorStop(0.75, `rgba(110, 226, 250, ${(edgeA * 0.35).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(148, 242, 255, ${edgeA.toFixed(3)})`);
+      ctx.fillStyle = grad;
       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+    }
 
-      if (this.feverTimeLeft > 0) {
-        ctx.save();
-        ctx.strokeStyle = `rgba(170, 248, 255, ${0.55 + 0.35 * Math.sin(this.time * 11)})`;
-        ctx.lineWidth = 10;
-        ctx.strokeRect(5, 5, LOGICAL_W - 10, LOGICAL_H - 10);
-        ctx.restore();
+    // 2. Subtle warm ember edge pulse when oil/spice hits peak
+    if (this.spicyFlash > 0 || (this.heat >= 75 && this.feverTimeLeft <= 0)) {
+      const hotFactor = this.heat >= 75 ? ((this.heat - 75) / 25) * 0.14 : 0;
+      const edgeA = Math.min(0.30, hotFactor + this.spicyFlash * 0.22);
+      if (edgeA > 0.01) {
+        const grad = ctx.createRadialGradient(
+          LOGICAL_W * 0.5,
+          LOGICAL_H * 0.48,
+          LOGICAL_W * 0.38,
+          LOGICAL_W * 0.5,
+          LOGICAL_H * 0.5,
+          LOGICAL_H * 0.62
+        );
+        grad.addColorStop(0, "rgba(255, 92, 32, 0)");
+        grad.addColorStop(1, `rgba(255, 76, 24, ${edgeA.toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
       }
     }
-  }
 
-  _drawPovHand(ctx) {
-    // Kept strictly at bottom ~15% edge (FPS grip anchor) so 85% belongs to appetizing food!
-    const bobX = Math.sin(this.time * 2.2) * 5;
-    const bobY = Math.cos(this.time * 2.2) * 4;
-    const lungeY = -this.pawLunge * 72;
-    const lungeX = -this.pawLunge * 26;
-    const baseX = lerp(310, this.pawX, 0.35) + bobX + lungeX;
-    const baseY = LOGICAL_H - 58 + bobY + lungeY;
-
-    ctx.save();
-    ctx.translate(baseX, baseY);
-    ctx.rotate(-0.08 - this.pawLunge * 0.14);
-
-    if (this.pawSkin === "taotie" && this.images.paw_taotie) {
-      const img = this.images.paw_taotie;
-      const h = 215;
-      const w = (img.width / img.height) * h;
-      ctx.drawImage(img, -w * 0.52, -h * 0.62, w, h);
-    } else {
-      // Unlocked Round 2 Skin: Stylized Anime Chef White Glove gripping golden wooden chopsticks!
-      this._drawChefWhiteGlove(ctx);
+    // 3. Celebratory warm golden sheen on full-table clean plate victory
+    if (this.victoryGlow > 0.01) {
+      const grad = ctx.createRadialGradient(
+        LOGICAL_W * 0.5,
+        LOGICAL_H * 0.45,
+        20,
+        LOGICAL_W * 0.5,
+        LOGICAL_H * 0.45,
+        LOGICAL_W * 0.8
+      );
+      grad.addColorStop(0, `rgba(255, 228, 152, ${(this.victoryGlow * 0.18).toFixed(3)})`);
+      grad.addColorStop(1, "rgba(255, 228, 152, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
     }
-    ctx.restore();
-  }
 
-  _drawChefWhiteGlove(ctx) {
-    ctx.save();
-    // Wooden chopsticks angled up-left
-    ctx.strokeStyle = "#b8742a";
-    ctx.lineWidth = 7;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(45, -18);
-    ctx.lineTo(-108, -110);
-    ctx.moveTo(52, -4);
-    ctx.lineTo(-102, -88);
-    ctx.stroke();
-
-    // Gold tips
-    ctx.strokeStyle = "#ffd166";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(-76, -91);
-    ctx.lineTo(-108, -110);
-    ctx.moveTo(-70, -72);
-    ctx.lineTo(-102, -88);
-    ctx.stroke();
-
-    // Crisp anime chef sleeve (navy & gold trim)
-    ctx.fillStyle = "#1f2b3e";
-    ctx.strokeStyle = "#101622";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(-42, 22, 92, 95, 16);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#f4c95d";
-    ctx.fillRect(-40, 26, 88, 9);
-
-    // Crisp white chef glove hand
-    ctx.fillStyle = "#fffdf8";
-    ctx.strokeStyle = "#4b3832";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(2, -14, 48, 44, -0.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Curled fingers gripping chopsticks
-    [-22, -4, 15].forEach((fx, i) => {
-      ctx.beginPath();
-      ctx.ellipse(fx, -44 + i * 5, 13, 19, -0.25, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  _drawBanters(ctx) {
-    ctx.save();
-    ctx.font = "700 15px system-ui, -apple-system, sans-serif";
-    ctx.textBaseline = "middle";
-    for (const b of this.banters) {
-      const tw = ctx.measureText(b.text).width;
-      const bw = tw + 26;
-      const bh = 30;
-
-      ctx.fillStyle = b.highlight ? "rgba(217, 65, 48, 0.88)" : "rgba(28, 17, 11, 0.72)";
-      ctx.strokeStyle = b.highlight ? "#ffe066" : "rgba(255, 228, 180, 0.35)";
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.roundRect(b.x, b.y - bh / 2, bw, bh, 15);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = b.highlight ? "#fff8dc" : "#fff3df";
-      ctx.textAlign = "left";
-      ctx.fillText(b.text, b.x + 13, b.y + 1);
+    // 4. Gentle warm dim veil on zero-waste timeout pack-up
+    if (this.packUpDim > 0.01) {
+      ctx.fillStyle = `rgba(18, 9, 4, ${(this.packUpDim * 0.32).toFixed(3)})`;
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
     }
-    ctx.restore();
   }
 
-  _drawSfxPopups(ctx) {
+  _renderSafeZones(ctx) {
+    const topH = LOGICAL_H * 0.11;
+    const rightW = LOGICAL_W * 0.15;
+    const botH = LOGICAL_H * 0.18;
+
     ctx.save();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const s of this.sfxPopups) {
-      const scale = s.t < 0.22 ? easeOutBack(s.t / 0.22) : 1 + (s.t - 0.22) * 0.12;
-      const alpha = s.t > 0.65 ? clamp(1 - (s.t - 0.65) / 0.35, 0, 1) : 1;
+    ctx.fillStyle = "rgba(230, 57, 70, 0.22)";
+    ctx.fillRect(0, 0, LOGICAL_W, topH);
+    ctx.fillRect(LOGICAL_W - rightW, topH, rightW, LOGICAL_H - topH - botH);
+    ctx.fillRect(0, LOGICAL_H - botH, LOGICAL_W, botH);
 
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(s.x, s.y);
-      ctx.rotate(s.rot);
-      ctx.scale(scale, scale);
-
-      ctx.font = `900 ${s.size}px system-ui, -apple-system, sans-serif`;
-      ctx.lineWidth = 7;
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = "#3a1909";
-      ctx.strokeText(s.text, 0, 0);
-      ctx.fillStyle = s.color;
-      ctx.fillText(s.text, 0, 0);
-
-      if (s.sub) {
-        ctx.font = "800 16px system-ui, -apple-system, sans-serif";
-        ctx.lineWidth = 5;
-        ctx.strokeText(s.sub, 0, 26);
-        ctx.fillStyle = "#ffe066";
-        ctx.fillText(s.sub, 0, 26);
-      }
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
-  _drawPillBubble(ctx, text, bgColor, fgColor, fontSize = 18, x = 0, y = 0) {
-    ctx.save();
-    ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
-    const w = ctx.measureText(text).width + 32;
-    const h = fontSize + 20;
-    ctx.fillStyle = bgColor;
-    ctx.strokeStyle = "#fff4d6";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = fgColor;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, x, y + 1);
-    ctx.restore();
-  }
-
-  _drawFourPointStar(ctx, x, y, r, color) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const rad = i % 2 === 0 ? r : r * 0.28;
-      const a = (i * Math.PI) / 4;
-      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
-      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  _drawDouyinSafeZones(ctx) {
-    ctx.save();
-    ctx.fillStyle = "rgba(255, 65, 108, 0.24)";
-    ctx.strokeStyle = "rgba(255, 110, 140, 0.85)";
+    ctx.strokeStyle = "rgba(128, 237, 153, 0.85)";
+    ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 4]);
-    ctx.lineWidth = 2;
+    ctx.strokeRect(2, topH, LOGICAL_W - rightW - 2, LOGICAL_H - topH - botH);
 
-    // Top 11% status/tabs
-    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H * 0.11);
-    // Right 15% native like/comment/share column
-    ctx.fillRect(LOGICAL_W * 0.85, LOGICAL_H * 0.35, LOGICAL_W * 0.15, LOGICAL_H * 0.47);
-    // Bottom 18% native author/caption bar
-    ctx.fillRect(0, LOGICAL_H * 0.82, LOGICAL_W, LOGICAL_H * 0.18);
-
-    ctx.strokeRect(2, LOGICAL_H * 0.11, LOGICAL_W * 0.85 - 4, LOGICAL_H * 0.71);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "700 13px system-ui, sans-serif";
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(255, 240, 240, 0.92)";
+    ctx.font = "700 11px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("抖音原生顶部避让区 (11%)", LOGICAL_W / 2, 54);
-    ctx.fillText("抖音原生底部文案避让区 (18%)", LOGICAL_W / 2, LOGICAL_H - 70);
+    ctx.fillText("抖音顶部避让区 (11%)", LOGICAL_W * 0.5, topH * 0.55);
+    ctx.fillText("抖音底部避让区 (18%)", LOGICAL_W * 0.5, LOGICAL_H - botH * 0.48);
+
     ctx.save();
-    ctx.translate(LOGICAL_W - 36, LOGICAL_H * 0.58);
+    ctx.translate(LOGICAL_W - rightW * 0.5, LOGICAL_H * 0.48);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillText("右侧互动按钮避让 (15%)", 0, 0);
+    ctx.fillText("右侧互动避让区 (15%)", 0, 0);
     ctx.restore();
     ctx.restore();
   }
 
-  getLogicalPoint(clientX, clientY) {
-    const rect = this.canvas.getBoundingClientRect();
-    return {
-      x: ((clientX - rect.left) / rect.width) * LOGICAL_W,
-      y: ((clientY - rect.top) / rect.height) * LOGICAL_H,
-    };
+  _roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
   }
 }
