@@ -1,6 +1,8 @@
 // Zero-dependency procedural Web Audio ASMR Synthesizer + Haptic Feedback
-// Generates layered near-field crunchy bites, bamboo clinks, cheese stretches,
-// vermicelli slurps, carbonated iced cola gulps, and crystal tanghulu cracks.
+// Migrated 1:1 from jq branch dish-linked audio system + smooth dual-view zoom whoosh:
+// Generates layered near-field crunchy bites (combo pitch & perfect double-sparkle),
+// skewer sizzle & bamboo clinks, cheese stretch ticks & golden snap, continuous LFO
+// vermicelli slurps, escalating glassy tanghulu cracks, fizzy iced cola gulps & FEVER chord.
 
 class AsmrAudioEngine {
   constructor() {
@@ -55,6 +57,46 @@ class AsmrAudioEngine {
     return buffer;
   }
 
+  // Soft cinematic camera focus whoosh when switching between Table Overview and Food Close-Up
+  playCameraZoom(zoomIn = true) {
+    if (this.muted || !this.unlock()) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(zoomIn ? 260 : 720, now);
+    bp.frequency.exponentialRampToValueAtTime(zoomIn ? 860 : 240, now + 0.22);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.13, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.23);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(now, Math.random() * 0.4, 0.25);
+  }
+
+  playSoftClick() {
+    if (this.muted || !this.unlock()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.045);
+    g.gain.setValueAtTime(0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
   // Multi-layered near-field crispy crunch (2kHz - 8kHz transient bursts + warm jaw thump)
   playCrunch(combo = 0, isPerfect = false, isFever = false) {
     this.vibrate(isPerfect || isFever ? [18, 12, 24] : 16);
@@ -63,17 +105,17 @@ class AsmrAudioEngine {
     const pitchBoost = Math.min(0.28, combo * 0.025) + (isPerfect ? 0.08 : 0) + (isFever ? 0.12 : 0);
     const randRate = 0.93 + Math.random() * 0.16 + pitchBoost;
 
-    // Layer 1: 3-4 rapid crispy crust micro-cracks
-    const bursts = isPerfect || isFever ? 4 : 3;
+    // Layer 1: rapid crispy crust micro-cracks (5 bursts for juicy Perfect big bite!)
+    const bursts = isPerfect ? 5 : isFever ? 4 : 3;
     for (let i = 0; i < bursts; i++) {
-      const t = now + i * (0.024 + Math.random() * 0.016);
+      const t = now + i * (0.022 + Math.random() * 0.015);
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
-      src.playbackRate.value = randRate * (0.9 + Math.random() * 0.25);
+      src.playbackRate.value = randRate * (0.88 + Math.random() * 0.25);
 
       const bp = this.ctx.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.setValueAtTime((2400 + i * 950) * (isFever ? 1.15 : 1), t);
+      bp.frequency.setValueAtTime((2250 + i * 880) * (isFever ? 1.15 : 1), t);
       bp.Q.value = 1.8;
 
       const hp = this.ctx.createBiquadFilter();
@@ -81,10 +123,10 @@ class AsmrAudioEngine {
       hp.frequency.setValueAtTime(1400, t);
 
       const gain = this.ctx.createGain();
-      const peak = (i === 0 ? 0.42 : 0.28) * (isPerfect ? 1.2 : 1);
+      const peak = (i === 0 ? 0.44 : 0.29) * (isPerfect ? 1.24 : 1);
       gain.gain.setValueAtTime(0.0001, t);
       gain.gain.exponentialRampToValueAtTime(peak, t + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.068 + Math.random() * 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.072 + Math.random() * 0.025);
 
       src.connect(bp);
       bp.connect(hp);
@@ -93,27 +135,36 @@ class AsmrAudioEngine {
       src.start(t, Math.random() * 0.5, 0.12);
     }
 
-    // Layer 2: Soft low-end juicy bite thump
+    // Layer 2: Soft low-end juicy bite thump (deeper jaw-chomp on Perfect big bite)
     const osc = this.ctx.createOscillator();
     const oscGain = this.ctx.createGain();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(165 * randRate, now);
-    osc.frequency.exponentialRampToValueAtTime(52, now + 0.075);
-    oscGain.gain.setValueAtTime(0.24, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    if (isPerfect) {
+      osc.frequency.setValueAtTime(130, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+      oscGain.gain.setValueAtTime(0.32, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    } else {
+      osc.frequency.setValueAtTime(165 * randRate, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.075);
+      oscGain.gain.setValueAtTime(0.24, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    }
     osc.connect(oscGain);
     oscGain.connect(this.ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.09);
+    osc.stop(now + 0.13);
 
     if (isPerfect) {
-      this._playSparkleNote(660 + Math.min(440, combo * 35), 0.09);
+      const rootFreq = 660 + Math.min(360, combo * 28);
+      this._playSparkleNote(rootFreq, 0.11);
+      setTimeout(() => this._playSparkleNote(rootFreq * 1.498, 0.14), 45);
     }
   }
 
   // Skewer meat strip + crisp sizzle
-  playSkewerStrip(combo = 0, isPerfect = false) {
-    this.playCrunch(combo, isPerfect, false);
+  playSkewerStrip(combo = 0, isPerfect = false, isFever = false) {
+    this.playCrunch(combo, isPerfect, isFever);
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -151,40 +202,197 @@ class AsmrAudioEngine {
     });
   }
 
-  // Sauce splash ("噗嗤!")
-  playSauceSplash() {
-    this.vibrate(12);
+  // Distinct per-seasoning procedural ASMR audio textures (5 curated flavors!)
+  playSauceSplash(sauceId = "houttuynia") {
+    this.vibrate(sauceId === "poprocks" ? [10, 14, 10, 14, 12] : sauceId === "wasabi" ? [16, 10, 22] : [8, 12, 8]);
     if (this.muted || !this.unlock()) return;
     const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = "bandpass";
-    lp.frequency.setValueAtTime(650, now);
-    lp.frequency.exponentialRampToValueAtTime(2200, now + 0.07);
-    lp.frequency.exponentialRampToValueAtTime(520, now + 0.18);
-    lp.Q.value = 2.4;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.32, now + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(this.ctx.destination);
-    src.start(now, Math.random() * 0.4, 0.22);
 
-    // Wet bloop
-    const osc = this.ctx.createOscillator();
-    const og = this.ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(280, now);
-    osc.frequency.exponentialRampToValueAtTime(580, now + 0.09);
-    og.gain.setValueAtTime(0.16, now);
-    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
-    osc.connect(og);
-    og.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.12);
+    if (sauceId === "houttuynia") {
+      // 1) Houttuynia: crisp airy herb & crunchy root-segment sprinkle rustle (3 bursts + soft stalks)
+      [0, 0.048, 0.098].forEach((offset, idx) => {
+        const t = now + offset;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(1950 + idx * 420, t);
+        bp.frequency.exponentialRampToValueAtTime(3600 + idx * 240, t + 0.065);
+        bp.Q.value = 2.5;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.24 - idx * 0.03, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.078);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.ctx.destination);
+        src.start(t, Math.random() * 0.4, 0.095);
+      });
+      return;
+    }
+
+    if (sauceId === "suansun") {
+      // 2) Pickled bamboo shoots in red chili oil: crisp shoot scatter + sizzling warm chili-oil splash
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(760, now);
+      bp.frequency.exponentialRampToValueAtTime(2850, now + 0.07);
+      bp.frequency.exponentialRampToValueAtTime(980, now + 0.28);
+      bp.Q.value = 2.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.32, now + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.30);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(now, Math.random() * 0.3, 0.32);
+
+      // Crunchy pickled bamboo micro-taps
+      [0.03, 0.085, 0.14].forEach((offset, idx) => {
+        const t = now + offset;
+        const osc = this.ctx.createOscillator();
+        const og = this.ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(980 + idx * 180, t);
+        osc.frequency.exponentialRampToValueAtTime(520, t + 0.035);
+        og.gain.setValueAtTime(0.09, t);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+        osc.connect(og);
+        og.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.045);
+      });
+      return;
+    }
+
+    if (sauceId === "wasabi") {
+      // 3) Wasabi paste: viscous tube-squeeze squelch + crisp nose-tingling high "zing!" ping
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(480, now);
+      bp.frequency.exponentialRampToValueAtTime(1480, now + 0.11);
+      bp.frequency.exponentialRampToValueAtTime(420, now + 0.24);
+      bp.Q.value = 3.1;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.25, now + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(now, Math.random() * 0.3, 0.28);
+
+      // Sharp nostril-zing upward sine glide!
+      const zing = this.ctx.createOscillator();
+      const zg = this.ctx.createGain();
+      zing.type = "sine";
+      zing.frequency.setValueAtTime(1180, now + 0.06);
+      zing.frequency.exponentialRampToValueAtTime(2420, now + 0.20);
+      zg.gain.setValueAtTime(0.0001, now + 0.06);
+      zg.gain.linearRampToValueAtTime(0.12, now + 0.09);
+      zg.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+      zing.connect(zg);
+      zg.connect(this.ctx.destination);
+      zing.start(now + 0.06);
+      zing.stop(now + 0.30);
+      return;
+    }
+
+    if (sauceId === "sesame") {
+      // 4) Rich thick Beijing sesame sauce: velvety low-mid pour cascade + warm glug
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(340, now);
+      bp.frequency.exponentialRampToValueAtTime(860, now + 0.12);
+      bp.frequency.exponentialRampToValueAtTime(310, now + 0.32);
+      bp.Q.value = 1.9;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.30, now + 0.045);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(now, Math.random() * 0.3, 0.36);
+
+      // Thick creamy dollop pitch contour
+      const glug = this.ctx.createOscillator();
+      const gg = this.ctx.createGain();
+      glug.type = "sine";
+      glug.frequency.setValueAtTime(240, now + 0.02);
+      glug.frequency.exponentialRampToValueAtTime(390, now + 0.11);
+      glug.frequency.exponentialRampToValueAtTime(185, now + 0.22);
+      gg.gain.setValueAtTime(0.16, now + 0.02);
+      gg.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+      glug.connect(gg);
+      gg.connect(this.ctx.destination);
+      glug.start(now + 0.02);
+      glug.stop(now + 0.25);
+      return;
+    }
+
+    // 5) Pop Rocks (邪修跳跳糖): signature high-frequency crackling crystal fireworks ASMR!
+    const popCount = 14;
+    for (let i = 0; i < popCount; i++) {
+      const delay = i < 4 ? i * 0.024 : 0.09 + Math.pow((i - 3) / (popCount - 3), 1.25) * 0.92 + (Math.random() - 0.5) * 0.04;
+      const t = now + Math.max(0, delay);
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.playbackRate.value = 1.4 + Math.random() * 0.9;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(3400 + Math.random() * 2600, t);
+      const g = this.ctx.createGain();
+      const peak = (0.16 + Math.random() * 0.20) * (1 - (i / popCount) * 0.35);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.026 + Math.random() * 0.016);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(t, Math.random() * 0.6, 0.05);
+
+      if (i % 3 === 0) {
+        const spark = this.ctx.createOscillator();
+        const sg = this.ctx.createGain();
+        spark.type = "sine";
+        spark.frequency.setValueAtTime(2200 + Math.random() * 1900, t);
+        sg.gain.setValueAtTime(0.06, t);
+        sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+        spark.connect(sg);
+        sg.connect(this.ctx.destination);
+        spark.start(t);
+        spark.stop(t + 0.05);
+      }
+    }
+  }
+
+  // Celebratory bright chime arpeggio when triggering a hidden viral seasoning combo!
+  playSauceCombo() {
+    this.vibrate([18, 12, 26, 12, 34]);
+    if (this.muted || !this.unlock()) return;
+    const now = this.ctx.currentTime;
+    [587.33, 880, 1174.66, 1567.98].forEach((freq, i) => {
+      const t = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.15, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.30);
+    });
   }
 
   // Cheese stretch elastic hum & pop
@@ -313,7 +521,6 @@ class AsmrAudioEngine {
     if (this.muted || !this.unlock()) return;
     const now = this.ctx.currentTime;
 
-    // Deep liquid glug
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = "sine";
@@ -348,7 +555,6 @@ class AsmrAudioEngine {
     if (this.muted || !this.unlock()) return;
     const now = this.ctx.currentTime;
 
-    // Exhaling crisp cold fizz wave
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const bp = this.ctx.createBiquadFilter();
@@ -365,7 +571,6 @@ class AsmrAudioEngine {
     ng.connect(this.ctx.destination);
     src.start(now, 0, 0.55);
 
-    // Ascending icy major-9 arpeggio
     [523.25, 659.25, 783.99, 1046.5, 1174.66].forEach((freq, i) => {
       const t = now + i * 0.055;
       const osc = this.ctx.createOscillator();

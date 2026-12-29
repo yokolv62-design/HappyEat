@@ -3,89 +3,154 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>干饭小饕餮：深夜光盘大作战 · 抖音小站可玩原型</title>
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#1d1008" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>快乐解馋小猪猪：深夜性感了吃壕点</title>
     <link rel="preload" as="image" href="assets/bg_table.webp" fetchpriority="high" />
     <link rel="preload" as="image" href="assets/dish_chicken.webp" fetchpriority="high" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <main class="app-layout">
-      <!-- Compact preview utility bar (outside core gameplay area) -->
-      <div class="dev-bar" role="toolbar" aria-label="试玩工具栏">
+<!-- Compact ordering & sound bar (outside 9:16 gameplay stage) -->
+      <div class="dev-bar" role="toolbar" aria-label="点菜与音效控制">
+        <button id="btn-order" type="button" class="dev-pill">📋 点菜</button>
         <button id="btn-sound" type="button" class="dev-pill" aria-pressed="false">🔊 ASMR</button>
-        <button id="btn-skin" type="button" class="dev-pill">🐾 小饕餮</button>
-        <button id="btn-safezone" type="button" class="dev-pill" aria-pressed="false">📐 抖音安全区</button>
-        <button id="btn-reset" type="button" class="dev-pill">🔄 重开</button>
       </div>
 
-      <!-- 9:16 Douyin-feed-native interactive canvas stage -->
-      <section id="stage-shell" class="stage-shell" aria-label="干饭小饕餮游戏舞台">
+      <!-- 9:16 Douyin-feed-native interactive macro food stage -->
+      <section id="stage-shell" class="stage-shell" data-view="table" aria-label="快乐解馋小猪猪游戏舞台">
         <canvas id="game-canvas" width="540" height="960"></canvas>
 
-        <!-- Hand-painted night-market wooden signboard HUD (zero fake LIVE UI!) -->
-        <header class="hud-top">
-          <div class="signboard">
-            <div class="sign-left">
-              <span class="sign-tag">🏮 深夜食堂 · 干饭现场</span>
-              <span class="score-row">🔥 馋哭值 <strong id="score-val">0</strong></span>
-            </div>
-            <div class="sign-right">
-              <span class="hud-chip">✨ <span id="plate-count">0/5</span></span>
-              <span id="timer-val" class="hud-chip timer">60s</span>
-            </div>
+        <!-- Shared Top Single-Row Frosted Status Capsule (Fixed across Table & Close-Up views) -->
+        <header id="hud-bar" class="status-capsule" aria-label="当前进食状态">
+          <div class="cap-seg cap-score">
+            <svg class="cap-ico cap-ico-flame" viewBox="0 0 14 16" aria-hidden="true">
+              <path d="M7 0.8 L11.7 7.6 L11.0 12.2 L7 14.3 L3.0 12.2 L2.3 7.6 Z" fill="#ff9238" />
+              <path d="M7 5.6 L9.3 9.7 L7 12.7 L4.7 9.7 Z" fill="#ffe892" />
+            </svg>
+            <span class="cap-lbl">馋哭值</span>
+            <strong id="score-val" class="cap-val cap-val-gold">0</strong>
           </div>
 
-          <div class="dish-meta-row">
-            <div class="dish-label">
-              <span id="dish-title">1/5 爆汁脆皮鸡排</span>
-              <span id="dish-sub">轻点开啃 · 酥脆爆汁</span>
-            </div>
-            <div class="heat-box" aria-label="油辣值进度">
-              <span id="heat-label" class="heat-label">🔥 油辣 0%</span>
-              <div class="heat-track">
-                <div id="heat-fill" class="heat-fill"></div>
-              </div>
+          <span class="cap-div" aria-hidden="true"></span>
+
+          <div class="cap-seg cap-plates">
+            <svg class="cap-ico cap-ico-plate" viewBox="0 0 14 14" aria-hidden="true">
+              <circle cx="7" cy="7" r="5.5" fill="none" stroke="rgba(255,236,206,0.86)" stroke-width="1.35" />
+              <circle cx="7" cy="7" r="2.8" fill="none" stroke="rgba(255,224,168,0.48)" stroke-width="0.95" />
+            </svg>
+            <strong id="plate-count" class="cap-val">0/6</strong>
+          </div>
+
+          <span class="cap-div" aria-hidden="true"></span>
+
+          <div class="cap-seg cap-timer">
+            <svg class="cap-ico cap-ico-clock" viewBox="0 0 14 14" aria-hidden="true">
+              <circle cx="7" cy="7" r="5.4" fill="none" stroke="rgba(255,236,206,0.82)" stroke-width="1.3" />
+              <path d="M7 7 V3.9 M7 7 L9.5 7.8" fill="none" stroke="rgba(255,236,206,0.9)" stroke-width="1.3" stroke-linecap="round" />
+            </svg>
+            <strong id="timer-val" class="cap-val">35s</strong>
+          </div>
+
+          <span class="cap-div" aria-hidden="true"></span>
+
+          <div class="cap-seg cap-heat" aria-label="油辣进度">
+            <span id="heat-label" class="cap-lbl cap-lbl-heat">油辣</span>
+            <div class="heat-track">
+              <div id="heat-fill" class="heat-fill"></div>
             </div>
           </div>
         </header>
 
-        <!-- FEVER active badge -->
-        <div id="fever-banner" class="fever-banner" hidden>
-          ❄️ 冰爽暴走 FEVER · 无限攻速 <span id="fever-timer">6.0s</span>
-        </div>
+        <!-- Close-Up Back Pill (`← 换一道菜`, fades in only in Close-Up view) -->
+        <button id="btn-back-table" type="button" class="back-pill" aria-label="返回餐桌换一道菜" aria-hidden="true" tabindex="-1">
+          <svg class="back-arrow" viewBox="0 0 12 10" aria-hidden="true">
+            <path d="M10.5 5 H1.8 M5.4 1.4 L1.8 5 L5.4 8.6" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>换一道菜</span>
+        </button>
 
-        <!-- Dish 4 Weird-Order Live Event Banner -->
-        <aside id="event-banner" class="event-banner" hidden aria-live="polite">
-          <div class="event-top">
-            <span>🥟 邻桌点菜挑战（奖励：🏅勋章 + 冰饮补给）</span>
-            <span id="event-countdown">11s</span>
+        <!-- Close-Up Minimalist Opening Dish Header (Fades out smoothly on 1st bite) -->
+        <div id="closeup-header" class="closeup-header" aria-hidden="true">
+          <h2 id="closeup-title" class="closeup-title">脆皮鸡排</h2>
+          <div class="closeup-sub-row">
+            <span class="closeup-hairline" aria-hidden="true"></span>
+            <span id="closeup-tag" class="closeup-tag">爆汁流心</span>
+            <span class="closeup-hairline" aria-hidden="true"></span>
           </div>
-          <p class="event-desc">快淋上【🌿折耳根 + 🥛炼乳】双倍灵魂酱！</p>
-          <div id="event-checklist" class="event-checklist"></div>
-        </aside>
-
-        <!-- Single-Thumb Bottom Control Dock (Tap sauces + Hold iced cola) -->
-        <div class="control-dock">
-          <div id="sauce-dock" class="sauce-dock" aria-label="灵魂蘸料碟"></div>
-
-          <button id="cola-btn" type="button" class="cola-btn" aria-label="长按喝冰镇气泡可乐解腻暴走">
-            <span id="cola-ring" class="cola-ring" aria-hidden="true"></span>
-            <img class="cola-img" src="assets/prop_cola.webp" alt="" width="54" height="66" />
-            <span id="cola-tag" class="cola-tag">长按解腻×3</span>
-          </button>
         </div>
+
+        <!-- Slim Icy FEVER Top Badge (Never obscures hero food) -->
+        <div id="fever-banner" class="fever-banner" aria-live="polite" aria-hidden="true">
+          <span class="fever-dot" aria-hidden="true">❄️</span>
+          <span>冰爽 FEVER</span>
+          <strong id="fever-timer" class="fever-time">6.0s</strong>
+        </div>
+
+        <!-- Slim Heat / Overheat Alert Banner (Never obscures hero food) -->
+        <div id="heat-banner" class="heat-banner" role="status" aria-live="polite" aria-hidden="true">
+          <span id="heat-banner-text">🔥 油辣满格啦！快长按右下冰可乐解腻</span>
+        </div>
+
+        <!-- Reference-Style Borderless Editorial Stage Captions -->
+        <div id="stage-caption" class="stage-caption" aria-live="polite">
+          <!-- Table View whisper-quiet cue -->
+          <p id="caption-table" class="caption-layer caption-table is-visible">轻点菜品开吃 · 下方调味随便撒</p>
+
+          <!-- Close-Up pre-first-bite bottom safe-zone guide -->
+          <div id="caption-guide" class="caption-layer caption-guide" aria-hidden="true">
+            <p id="guide-main" class="editorial-main">点哪里，啃哪里</p>
+            <p id="guide-sub" class="editorial-sub">酥皮掉渣 · 芝士拉丝</p>
+          </div>
+
+          <!-- Single-dish clean-plate editorial finale -->
+          <div id="caption-clear" class="caption-layer caption-clear" aria-hidden="true">
+            <p id="clear-main" class="clear-main">咬了 9 口，光盘了</p>
+            <p id="clear-sub" class="clear-sub">酥到掉渣 · 流心爆汁</p>
+            <p id="clear-hint" class="clear-hint">光盘 +1 · 返回餐桌</p>
+          </div>
+        </div>
+
+        <!-- Unified Bottom Seasoning & Iced Cola Dock (Clears right-15% & bottom-18% safe zones) -->
+        <div class="control-dock">
+          <div
+            id="sauce-dock"
+            class="sauce-dock"
+            role="toolbar"
+            focusgroup="toolbar wrap"
+            aria-label="灵魂调味剂"
+            aria-controls="game-canvas"
+          ></div>
+
+          <!-- Refined Bottom-Right Frosted-Ice Cola Hold Button + Floating Drink Cue -->
+          <div class="cola-wrap">
+            <div id="cola-callout" class="cola-callout" aria-live="polite" aria-hidden="true">
+              <span id="cola-callout-text">🧊 可喝冰可乐解腻</span>
+            </div>
+            <button id="cola-btn" type="button" class="cola-btn" aria-label="长按喝冰镇气泡可乐解腻暴走">
+              <span class="cola-aura" aria-hidden="true"></span>
+              <span id="cola-ring" class="cola-ring" aria-hidden="true"></span>
+              <img class="cola-img" src="assets/prop_cola.webp" alt="" width="48" height="58" draggable="false" />
+              <span id="cola-tag" class="cola-tag">长按解腻×3</span>
+            </button>
+          </div>
+        </div>
+        <p id="sauce-status" class="sr-only" role="status"></p>
       </section>
     </main>
 
-    <!-- Native Modal Dialog 1: Zero-Waste Timeout Pack / Overtime (Future IAA Golden Slot) -->
+    <!-- Native Modal Dialog 1: Zero-Waste Timeout Pack / Overtime -->
     <dialog id="timeout-dialog" aria-labelledby="timeout-heading">
       <div class="modal-header">
-        <h1 id="timeout-heading">⏰ 夜市快打烊啦！</h1>
-        <p id="timeout-summary" class="modal-sub">还差最后几口就能全桌光盘啦！</p>
+        <h1 id="timeout-heading">⏰ 深夜食堂快打烊啦</h1>
+        <p id="timeout-summary" class="modal-sub">还差最后几道菜就能全桌光盘！</p>
       </div>
       <form method="dialog" class="modal-actions">
         <button id="btn-overtime" value="overtime" class="btn-primary" autofocus>
-          ❄️ 内测限免：冰饮加时 +15秒冲刺光盘！
+          ❄️ 冰饮加时 +15秒冲刺光盘！
         </button>
         <button value="packup" class="btn-secondary">
           📦 老板免费打包带走（粒米不浪费）
@@ -100,14 +165,26 @@
         <p id="res-beat" class="modal-sub">超过 92% 深夜干饭党</p>
       </div>
 
-      <div class="res-title-card">
-        <span id="res-title-badge" class="res-title-badge">深夜光盘强迫症天花板</span>
+      <div class="res-title-card res-iq-card" aria-label="吃商综合评分">
+        <div class="iq-top-row">
+          <span class="iq-kicker">🧠 综合吃商评定</span>
+          <span id="res-iq-grade" class="iq-grade">S</span>
+        </div>
+        <div class="iq-score-row">
+          <strong id="res-iq-score" class="iq-score">92</strong>
+          <span class="iq-unit">分</span>
+          <span id="res-title-badge" class="res-title-badge">高吃商干饭大师</span>
+        </div>
+        <div class="iq-track" aria-hidden="true">
+          <div id="res-iq-fill" class="iq-fill"></div>
+        </div>
+        <p id="res-iq-formula" class="iq-formula">馋哭值 0 · 咬了 0 口 · 每口均分 0</p>
         <p id="res-title-desc" class="res-title-desc"></p>
       </div>
 
       <div class="compare-strip">
-        <span>🍽️ 开局：满桌5盘热菜</span>
-        <span>➔</span>
+        <span id="res-before-visual">🍽️ 深夜 6 道硬菜</span>
+        <span aria-hidden="true">➔</span>
         <span id="res-after-visual">✨ 反光净桌</span>
       </div>
 
@@ -117,26 +194,48 @@
           <strong id="res-score" class="stat-v">0</strong>
         </div>
         <div class="stat-box">
-          <span class="stat-k">✨ 光盘数</span>
-          <strong id="res-plates" class="stat-v">5/5</strong>
+          <span class="stat-k">🍽️ 光盘数</span>
+          <strong id="res-plates" class="stat-v">6/6</strong>
         </div>
         <div class="stat-box">
-          <span class="stat-k">🍡 签子塔</span>
-          <strong id="res-skewers" class="stat-v">4 根签</strong>
+          <span class="stat-k">😋 总撕咬</span>
+          <strong id="res-bites" class="stat-v">0 口</strong>
         </div>
       </div>
 
-      <p id="res-time-bonus" class="modal-sub" style="text-align: center; margin-bottom: 8px"></p>
+      <p id="res-time-bonus" class="modal-sub res-bonus-line"></p>
       <div id="res-badges" class="res-badges"></div>
 
       <div class="teaser-section">
-        <p class="teaser-heading">下期夜宵菜单你来定！欢迎评论区点菜，主页持续连载《深夜食堂》系列</p>
+        <p class="teaser-heading">🍽️ 招牌加菜点单 · 点选后下局立刻上桌！</p>
         <div id="teaser-grid" class="teaser-grid"></div>
       </div>
 
       <form method="dialog" class="modal-actions">
-        <button value="replay" class="btn-warm" autofocus>🔥 0.5秒再来一桌！</button>
-        <button value="switch-glove" class="btn-secondary">🧤 切换手部皮肤再炫一局</button>
+        <button id="res-replay-btn" value="replay" class="btn-warm" autofocus>🔥 再来一桌</button>
+      </form>
+    </dialog>
+
+    <!-- Native Modal Dialog 3: Midnight Free Dish Ordering -->
+    <dialog id="order-dialog" aria-labelledby="order-heading">
+      <div class="modal-header">
+        <h1 id="order-heading">📋 深夜食堂 · 自由点菜</h1>
+        <p class="modal-sub">自由搭配 1–6 道夜宵上桌，招牌加菜随时点！</p>
+      </div>
+      <div id="order-summary" class="order-summary">已选 6/6 道</div>
+
+      <p class="order-section-title">🌟 招牌加菜</p>
+      <div id="order-special-list" class="order-grid"></div>
+
+      <p class="order-section-title">🍽️ 经典常驻</p>
+      <div id="order-base-list" class="order-grid order-grid-base"></div>
+
+      <form method="dialog" class="modal-actions">
+        <button id="btn-serve-ordered" value="serve" class="btn-warm" autofocus>🔥 立刻上菜开炫！</button>
+        <div class="order-actions-row">
+          <button id="btn-reset-menu" type="button" class="btn-secondary">↺ 恢复默认 6 道</button>
+          <button value="close" class="btn-secondary">返回餐桌</button>
+        </div>
       </form>
     </dialog>
 
