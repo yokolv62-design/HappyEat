@@ -1,0 +1,39 @@
+name: HappyEat CI
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-build:
+    name: Verify & Build Static Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run CI checks and build dist/
+        run: node scripts/build.mjs
+
+      - name: Verify build output
+        run: |
+          test -f dist/index.html
+          test -f dist/styles.css
+          test -d dist/assets
+          test -d dist/data
+          test -d dist/js
