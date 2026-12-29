@@ -458,8 +458,8 @@ function applySauceOnActiveDish(sauce) {
     addHeat(sauce.heatDelta * (inGrace ? 0.4 : 1));
   }
 
-  // Check Hidden Viral Combo Synergies!
-  let triggeredCombo = null;
+  // Check ALL newly satisfied Hidden Viral Combo Synergies (e.g. pair combo + 3-sauce master!)
+  const newlyTriggered = [];
   for (const combo of SAUCE_COMBOS) {
     if (res.triggeredCombos.has(combo.id)) continue;
     const reqOk = combo.requires ? combo.requires.every((id) => res.appliedIds.includes(id)) : false;
@@ -468,16 +468,20 @@ function applySauceOnActiveDish(sauce) {
       res.triggeredCombos.add(combo.id);
       state.score += combo.bonus;
       state.triggeredComboBadges.add(combo.badge);
-      triggeredCombo = combo;
-      break;
+      newlyTriggered.push(combo);
     }
   }
 
   const cl = dish?.closeupLayout || { cx: 236, cy: 444 };
-  if (triggeredCombo) {
+  if (newlyTriggered.length > 0) {
     audio.playSauceCombo();
-    engine.addSfxPopup(triggeredCombo.title, cl.cx, cl.cy - 108, triggeredCombo.color, 27, triggeredCombo.sub);
-    announceSauceStatus(`触发隐藏组合：${triggeredCombo.title} ${triggeredCombo.sub}`);
+    const lead = newlyTriggered[newlyTriggered.length - 1];
+    engine.addSfxPopup(lead.title, cl.cx, cl.cy - 108, lead.color, 27, lead.sub);
+    if (newlyTriggered.length > 1) {
+      const first = newlyTriggered[0];
+      engine.addSfxPopup(first.title, cl.cx - 12, cl.cy - 54, first.color, 22, first.sub);
+    }
+    announceSauceStatus(`触发隐藏组合：${newlyTriggered.map((c) => c.title).join(" + ")}`);
   } else {
     const note = isBestMatch && !res.wasAlreadyApplied
       ? `✨ 绝配！+${pourBonus}`

@@ -787,8 +787,8 @@ export class FeastEngine {
           kind: isRoot ? "root" : "leaf",
           x: pt.x,
           y: pt.y,
-          len: isRoot ? (11 + Math.random() * 6.5) * SCALE : (7.5 + Math.random() * 5) * SCALE,
-          wid: isRoot ? (4.4 + Math.random() * 1.4) * SCALE : (5.5 + Math.random() * 3.5) * SCALE,
+          len: isRoot ? (15 + Math.random() * 8) * SCALE : (10.5 + Math.random() * 6.5) * SCALE,
+          wid: isRoot ? (5.8 + Math.random() * 1.8) * SCALE : (7.5 + Math.random() * 4.5) * SCALE,
           rot: Math.random() * Math.PI * 2,
           delay: (i / total) * 0.42 + Math.random() * 0.08,
           leafColor: ["#2d6a4f", "#40916c", "#62b687"][i % 3],
@@ -815,10 +815,10 @@ export class FeastEngine {
           kind: isShoot ? "shoot" : "oilPool",
           x: pt.x,
           y: pt.y,
-          len: (13 + Math.random() * 9) * SCALE,
-          wid: (3.2 + Math.random() * 1.8) * SCALE,
-          curve: (Math.random() - 0.5) * 6.5 * SCALE,
-          r: (14 + Math.random() * 11) * SCALE,
+          len: (18 + Math.random() * 11) * SCALE,
+          wid: (4.4 + Math.random() * 2.2) * SCALE,
+          curve: (Math.random() - 0.5) * 8.5 * SCALE,
+          r: (18 + Math.random() * 13) * SCALE,
           rot: Math.random() * Math.PI * 2,
           delay: (i / total) * 0.40 + Math.random() * 0.08,
           seed: seed + i * 3.1,
@@ -848,40 +848,46 @@ export class FeastEngine {
         });
       }
     } else if (sauce.id === "wasabi") {
-      // Sculpted vibrant emerald-lime wasabi paste S-ribbon extruded from piping nozzle!
-      const steps = 22;
+      // Seamless sculpted emerald-lime wasabi paste S-ribbon extruded from piping nozzle!
+      const steps = 18;
       const pts = [];
       const isNarrow = dish.mode === "crystal";
-      const padX = Math.min(20, spanX * 0.14);
-      const padY = Math.min(20, spanY * 0.14);
+      const padX = Math.min(22, spanX * 0.14);
+      const padY = Math.min(22, spanY * 0.14);
       const x0 = b.minX + padX;
       const x1 = b.maxX - padX;
       const yMid = b.cy;
-      const ampY = Math.max(22, (spanY - padY * 2) * (isNarrow ? 0.38 : 0.36));
+      const ampY = Math.max(24, (spanY - padY * 2) * (isNarrow ? 0.38 : 0.35));
 
       for (let i = 0; i < steps; i++) {
         const u = i / (steps - 1);
         const x = isNarrow
-          ? b.cx + Math.sin(u * Math.PI * 4.2 + seed * 0.2) * Math.max(18, spanX * 0.28)
+          ? b.cx + Math.sin(u * Math.PI * 4.0 + seed * 0.2) * Math.max(18, spanX * 0.28)
           : lerp(x0, x1, u);
         const y = isNarrow
           ? lerp(b.minY + padY, b.maxY - padY, u)
-          : yMid + Math.sin(u * Math.PI * 3.2 + seed * 0.25) * ampY;
+          : yMid + Math.sin(u * Math.PI * 3.0 + seed * 0.25) * ampY;
         pts.push({
           x: clamp(x, 16, WORK_SIZE - 16),
           y: clamp(y, 16, WORK_SIZE - 16),
-          width: (9.5 + Math.sin(u * Math.PI * 5 + seed) * 2.4) * SCALE,
-          prev: i > 0 ? pts[i - 1] : null,
+          dripLen: 0,
+          seedOffset: (Math.random() - 0.5) * 4,
+          seedAngle: Math.random() * Math.PI,
         });
       }
+      const liveCanvas = document.createElement("canvas");
+      liveCanvas.width = WORK_SIZE;
+      liveCanvas.height = WORK_SIZE;
       this.saucePours.push({
         type: "wasabi",
         dishIndex,
         sauce,
-        pts,
+        ribbons: [pts],
+        baseWidth: 10.5 * SCALE,
+        liveCanvas,
+        liveCtx: liveCanvas.getContext("2d"),
         t: 0,
-        dur: 0.40,
-        stampedIdx: -1,
+        dur: 0.42,
       });
 
       // Cool nostril-zing lime-mint mist bursts!
@@ -905,15 +911,15 @@ export class FeastEngine {
         });
       }
     } else if (sauce.id === "sesame") {
-      // Rich cascading Beijing二八 sesame-paste silk waterfall ribbons + toasted white sesame seeds!
+      // Seamless rich velvety Beijing 二八 sesame-paste silk waterfall ribbons + toasted sesame!
       const isNarrow = dish.mode === "crystal";
-      const ribbons = isNarrow ? 1 : 2;
-      const segs = [];
-      const padX = Math.min(20, spanX * 0.12);
-      const padY = Math.min(22, spanY * 0.16);
-      for (let r = 0; r < ribbons; r++) {
-        const steps = 13;
-        const baseY = ribbons === 1 ? b.cy : b.cy + (r === 0 ? -spanY * 0.19 : spanY * 0.19);
+      const ribbonCount = isNarrow ? 1 : 2;
+      const ribbons = [];
+      const padX = Math.min(22, spanX * 0.13);
+      const padY = Math.min(22, spanY * 0.15);
+      for (let r = 0; r < ribbonCount; r++) {
+        const steps = 14;
+        const baseY = ribbonCount === 1 ? b.cy : b.cy + (r === 0 ? -spanY * 0.19 : spanY * 0.19);
         const ribbonPts = [];
         for (let i = 0; i < steps; i++) {
           const u = i / (steps - 1);
@@ -922,30 +928,30 @@ export class FeastEngine {
             : lerp(b.minX + padX, b.maxX - padX, r % 2 === 0 ? u : 1 - u);
           const y = isNarrow
             ? lerp(b.minY + padY, b.maxY - padY, u)
-            : clamp(baseY + Math.sin(u * Math.PI * 2.3 + seed + r * 1.9) * (spanY * 0.14), b.minY + 12, b.maxY - 12);
+            : clamp(baseY + Math.sin(u * Math.PI * 2.2 + seed + r * 1.9) * (spanY * 0.14), b.minY + 12, b.maxY - 12);
           ribbonPts.push({
             x: clamp(x, 16, WORK_SIZE - 16),
             y: clamp(y, 16, WORK_SIZE - 16),
-            width: (15.5 + Math.sin(u * Math.PI * 3.2 + seed) * 4.2) * SCALE,
-            dripLen: u > 0.15 && u < 0.88 && i % 3 === 1 ? (12 + Math.random() * 14) * SCALE : 0,
+            dripLen: u > 0.18 && u < 0.85 && i % 4 === 2 ? (14 + Math.random() * 14) * SCALE : 0,
+            seedOffset: (Math.random() - 0.5) * 4.5,
+            seedAngle: Math.random() * Math.PI,
           });
         }
-        segs.push(
-          ...ribbonPts.map((pt, idx) => ({
-            ...pt,
-            ribbon: r,
-            prev: idx > 0 ? ribbonPts[idx - 1] : null,
-          }))
-        );
+        ribbons.push(ribbonPts);
       }
+      const liveCanvas = document.createElement("canvas");
+      liveCanvas.width = WORK_SIZE;
+      liveCanvas.height = WORK_SIZE;
       this.saucePours.push({
         type: "sesame",
         dishIndex,
         sauce,
-        pts: segs,
+        ribbons,
+        baseWidth: 15.5 * SCALE,
+        liveCanvas,
+        liveCtx: liveCanvas.getContext("2d"),
         t: 0,
         dur: 0.44,
-        stampedIdx: -1,
       });
     } else if (sauce.id === "poprocks") {
       // 42 vibrant multicolor popping candy crystals raining down + 18 live surface crackling poppers!
@@ -957,7 +963,7 @@ export class FeastEngine {
         items.push({
           x: pt.x,
           y: pt.y,
-          size: (2.8 + Math.random() * 3.2) * SCALE,
+          size: (3.6 + Math.random() * 3.6) * SCALE,
           color: palette[i % palette.length],
           rot: Math.random() * Math.PI * 2,
           delay: (i / total) * 0.36 + Math.random() * 0.08,
@@ -1090,119 +1096,134 @@ export class FeastEngine {
     ctx.restore();
   }
 
-  _stampSauceRibbonStep(ds, pour, idx) {
-    const ctx = ds.sauceCtx;
-    const pt = pour.pts[idx];
-    if (!ctx || !pt || !pt.prev) return;
-    const p0 = pt.prev;
-    const w = pt.width;
+  // Seamless 4-pass continuous quadratic-spline ribbon renderer (ZERO capsule seams!)
+  _renderSmoothRibbonLayer(ctx, pour, progress) {
+    const ribbons = pour.ribbons;
+    if (!ctx || !ribbons || ribbons.length === 0) return;
+
+    const isWasabi = pour.type === "wasabi";
+    const w = pour.baseWidth;
+    const totalPts = ribbons.reduce((sum, r) => sum + r.length, 0);
+    let budget = Math.max(2, Math.floor(clamp(progress, 0, 1) * totalPts));
 
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    if (pour.type === "wasabi") {
-      // 4-layer sculpted fresh wasabi paste extruded ribbon!
-      ctx.strokeStyle = "rgba(38, 72, 16, 0.40)";
-      ctx.lineWidth = w + 3.2;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y + 2.8);
-      ctx.lineTo(pt.x, pt.y + 2.8);
-      ctx.stroke();
+    for (let rIdx = 0; rIdx < ribbons.length && budget >= 2; rIdx++) {
+      const fullPts = ribbons[rIdx];
+      const count = Math.min(fullPts.length, budget);
+      budget -= count;
+      if (count < 2) continue;
 
-      ctx.strokeStyle = "#569c1c";
-      ctx.lineWidth = w + 1.5;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(pt.x, pt.y);
-      ctx.stroke();
+      const pts = fullPts.slice(0, count);
 
-      const wg = ctx.createLinearGradient(p0.x, p0.y - w * 0.5, pt.x, pt.y + w * 0.5);
-      wg.addColorStop(0, "#a7ee52");
-      wg.addColorStop(1, "#79c82a");
-      ctx.strokeStyle = wg;
-      ctx.lineWidth = w;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(pt.x, pt.y);
-      ctx.stroke();
-
-      // Glossy piped ridge crest
-      ctx.strokeStyle = "rgba(238, 255, 206, 0.85)";
-      ctx.lineWidth = Math.max(1.6, w * 0.24);
-      ctx.beginPath();
-      ctx.moveTo(p0.x - 0.5, p0.y - w * 0.22);
-      ctx.lineTo(pt.x - 0.5, pt.y - w * 0.22);
-      ctx.stroke();
-    } else if (pour.type === "sesame") {
-      // 4-layer rich velvety Beijing 二八 sesame paste ribbon + gravity drips + toasted sesame!
-      ctx.strokeStyle = "rgba(56, 26, 8, 0.42)";
-      ctx.lineWidth = w + 3.8;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y + 3.2);
-      ctx.lineTo(pt.x, pt.y + 3.2);
-      ctx.stroke();
-
-      ctx.strokeStyle = "#8c5120";
-      ctx.lineWidth = w + 1.8;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(pt.x, pt.y);
-      ctx.stroke();
-
-      const sg = ctx.createLinearGradient(p0.x, p0.y - w * 0.5, pt.x, pt.y + w * 0.5);
-      sg.addColorStop(0, "#d89d55");
-      sg.addColorStop(0.55, "#c1823c");
-      sg.addColorStop(1, "#a76929");
-      ctx.strokeStyle = sg;
-      ctx.lineWidth = w;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(pt.x, pt.y);
-      ctx.stroke();
-
-      // Silky nutty gloss highlight
-      ctx.strokeStyle = "rgba(255, 245, 220, 0.68)";
-      ctx.lineWidth = Math.max(1.8, w * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y - w * 0.22);
-      ctx.lineTo(pt.x, pt.y - w * 0.22);
-      ctx.stroke();
-
-      // Occasional thick gravity drip
-      if (pt.dripLen > 0) {
-        const dw = Math.max(4.5, w * 0.42);
-        ctx.strokeStyle = "#8c5120";
-        ctx.lineWidth = dw + 1.6;
+      const traceSpline = (ox, oy) => {
         ctx.beginPath();
-        ctx.moveTo(pt.x, pt.y + 1.5);
-        ctx.lineTo(pt.x, pt.y + pt.dripLen);
-        ctx.stroke();
-        ctx.strokeStyle = "#c98b44";
-        ctx.lineWidth = dw;
-        ctx.beginPath();
-        ctx.moveTo(pt.x, pt.y + 1.5);
-        ctx.lineTo(pt.x, pt.y + pt.dripLen);
-        ctx.stroke();
-        ctx.fillStyle = "rgba(255, 246, 224, 0.8)";
-        ctx.beginPath();
-        ctx.arc(pt.x - 0.8, pt.y + pt.dripLen - 1, dw * 0.25, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(pts[0].x + ox, pts[0].y + oy);
+        if (pts.length === 2) {
+          ctx.lineTo(pts[1].x + ox, pts[1].y + oy);
+        } else {
+          for (let i = 1; i < pts.length - 1; i++) {
+            const mx = (pts[i].x + pts[i + 1].x) * 0.5 + ox;
+            const my = (pts[i].y + pts[i + 1].y) * 0.5 + oy;
+            ctx.quadraticCurveTo(pts[i].x + ox, pts[i].y + oy, mx, my);
+          }
+          const last = pts[pts.length - 1];
+          ctx.lineTo(last.x + ox, last.y + oy);
+        }
+      };
+
+      const pStart = pts[0];
+      const pEnd = pts[pts.length - 1];
+
+      // Pass 1: Soft organic underside contact shadow along entire spline
+      traceSpline(1.4, 3.6);
+      ctx.strokeStyle = isWasabi ? "rgba(28, 56, 12, 0.36)" : "rgba(42, 18, 6, 0.42)";
+      ctx.lineWidth = w + 4.2;
+      ctx.stroke();
+
+      // Pass 2: Rich outer rim along entire spline (+ downward gravity drips for sesame!)
+      ctx.strokeStyle = isWasabi ? "#4e9218" : "#80471a";
+      ctx.lineWidth = w + 2.2;
+      traceSpline(0, 0);
+      ctx.stroke();
+      if (!isWasabi) {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const pt = pts[i];
+          if (pt.dripLen <= 0) continue;
+          const dw = Math.max(4.8, w * 0.46);
+          ctx.strokeStyle = "rgba(42, 18, 6, 0.32)";
+          ctx.lineWidth = dw + 3;
+          ctx.beginPath();
+          ctx.moveTo(pt.x + 1, pt.y + 3);
+          ctx.lineTo(pt.x + 1, pt.y + pt.dripLen + 2);
+          ctx.stroke();
+          ctx.strokeStyle = "#80471a";
+          ctx.lineWidth = dw + 1.8;
+          ctx.beginPath();
+          ctx.moveTo(pt.x, pt.y + 1);
+          ctx.lineTo(pt.x, pt.y + pt.dripLen);
+          ctx.stroke();
+        }
       }
 
-      // Embedded toasted white sesame seed
-      if (idx % 2 === 0) {
-        ctx.save();
-        ctx.translate((p0.x + pt.x) * 0.5 + (Math.random() - 0.5) * 4, (p0.y + pt.y) * 0.5 + (Math.random() - 0.5) * 3);
-        ctx.rotate(Math.random() * Math.PI);
-        ctx.fillStyle = "#fff5d6";
-        ctx.strokeStyle = "#7a4618";
-        ctx.lineWidth = 0.65;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 2.5 * SCALE, 1.3 * SCALE, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
+      // Pass 3: Silky continuous creamy sauce body (seamless gradient!)
+      const bodyGrad = ctx.createLinearGradient(pStart.x, pStart.y - 24, pEnd.x, pEnd.y + 24);
+      if (isWasabi) {
+        bodyGrad.addColorStop(0, "#adf258");
+        bodyGrad.addColorStop(0.5, "#8dd938");
+        bodyGrad.addColorStop(1, "#78c626");
+      } else {
+        bodyGrad.addColorStop(0, "#dda158");
+        bodyGrad.addColorStop(0.5, "#c4843d");
+        bodyGrad.addColorStop(1, "#ad6d2a");
+      }
+      ctx.strokeStyle = bodyGrad;
+      ctx.lineWidth = w;
+      traceSpline(0, 0);
+      ctx.stroke();
+
+      if (!isWasabi) {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const pt = pts[i];
+          if (pt.dripLen <= 0) continue;
+          const dw = Math.max(4.8, w * 0.46);
+          ctx.strokeStyle = "#c98b44";
+          ctx.lineWidth = dw;
+          ctx.beginPath();
+          ctx.moveTo(pt.x, pt.y + 1);
+          ctx.lineTo(pt.x, pt.y + pt.dripLen);
+          ctx.stroke();
+          ctx.fillStyle = "rgba(255, 246, 224, 0.82)";
+          ctx.beginPath();
+          ctx.arc(pt.x - 0.9, pt.y + pt.dripLen - 1.2, dw * 0.26, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Pass 4: Continuous wet specular crest highlight
+      traceSpline(-0.8, -w * 0.22);
+      ctx.strokeStyle = isWasabi ? "rgba(242, 255, 212, 0.86)" : "rgba(255, 246, 222, 0.72)";
+      ctx.lineWidth = Math.max(2.0, w * 0.24);
+      ctx.stroke();
+
+      // Pass 5: Embedded toasted white sesame seeds on 老麻酱
+      if (!isWasabi) {
+        for (let i = 1; i < pts.length; i += 2) {
+          const pt = pts[i];
+          ctx.save();
+          ctx.translate(pt.x + pt.seedOffset, pt.y + pt.seedOffset * 0.5);
+          ctx.rotate(pt.seedAngle);
+          ctx.fillStyle = "#fff6db";
+          ctx.strokeStyle = "#754114";
+          ctx.lineWidth = 0.65;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 2.7 * SCALE, 1.4 * SCALE, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     }
 
@@ -1409,10 +1430,12 @@ export class FeastEngine {
       }
 
       // Pouring liquid/paste stream from above into current landing point (wasabi / sesame)
-      const pts = pour.pts;
-      if (!pts || pts.length === 0) continue;
-      const curIdx = clamp(Math.floor(pour.t * (pts.length - 1)), 0, pts.length - 1);
-      const curPt = pts[curIdx];
+      const ribbons = pour.ribbons;
+      if (!ribbons || ribbons.length === 0) continue;
+      const flatPts = ribbons.flat();
+      if (flatPts.length === 0) continue;
+      const curIdx = clamp(Math.floor(pour.t * (flatPts.length - 1)), 0, flatPts.length - 1);
+      const curPt = flatPts[curIdx];
       const hit = this._workToLogical(pour.dishIndex, curPt.x, curPt.y);
       const spoutX = hit.x + Math.sin(this.time * 12) * 5 - 10;
       const spoutY = tf.cy - 210;
@@ -1998,16 +2021,20 @@ export class FeastEngine {
               stampedAny = true;
             }
           }
-        } else if (pour.pts) {
-          const targetIdx = Math.min(pour.pts.length - 1, Math.floor(pour.t * pour.pts.length));
-          while (pour.stampedIdx < targetIdx) {
-            pour.stampedIdx += 1;
-            this._stampSauceRibbonStep(ds, pour, pour.stampedIdx);
-            stampedAny = true;
+          if (stampedAny) {
+            pruneSauceLayer(ds);
           }
-        }
-        if (stampedAny) {
-          pruneSauceLayer(ds);
+        } else if (pour.ribbons && pour.liveCtx) {
+          // Re-render silky seamless ribbon into liveCanvas clipped cleanly to food silhouette!
+          pour.liveCtx.clearRect(0, 0, WORK_SIZE, WORK_SIZE);
+          this._renderSmoothRibbonLayer(pour.liveCtx, pour, pour.t);
+          const maskCanvas = ds.cfg.mode === "foil_bowl" ? ds.edibleMaskCanvas : ds.dishCanvas;
+          if (maskCanvas) {
+            pour.liveCtx.save();
+            pour.liveCtx.globalCompositeOperation = "destination-in";
+            pour.liveCtx.drawImage(maskCanvas, 0, 0, WORK_SIZE, WORK_SIZE);
+            pour.liveCtx.restore();
+          }
         }
       }
 
@@ -2021,14 +2048,11 @@ export class FeastEngine {
                 stampedAny = true;
               }
             }
-          } else if (pour.pts) {
-            while (pour.stampedIdx < pour.pts.length - 1) {
-              pour.stampedIdx += 1;
-              this._stampSauceRibbonStep(ds, pour, pour.stampedIdx);
-              stampedAny = true;
-            }
+            if (stampedAny) pruneSauceLayer(ds);
+          } else if (pour.ribbons) {
+            this._renderSmoothRibbonLayer(ds.sauceCtx, pour, 1);
+            pruneSauceLayer(ds);
           }
-          if (stampedAny) pruneSauceLayer(ds);
         }
         this.saucePours.splice(i, 1);
       }
@@ -2897,6 +2921,16 @@ export class FeastEngine {
     // Persistent curated seasoning toppings (clipped strictly to remaining edible food!)
     if (!ds.cleared && ds.sauceCanvas) {
       ctx.drawImage(ds.sauceCanvas, -half, -half, tf.drawSize, tf.drawSize);
+    }
+
+    // Active seamless growing ribbons (wasabi / sesame) clipped live to food silhouette
+    if (!ds.cleared && this.saucePours.length > 0) {
+      for (let i = 0; i < this.saucePours.length; i++) {
+        const pour = this.saucePours[i];
+        if (pour.dishIndex === dishIndex && pour.liveCanvas) {
+          ctx.drawImage(pour.liveCanvas, -half, -half, tf.drawSize, tf.drawSize);
+        }
+      }
     }
 
     // Live crackling Pop-Rocks sparkles dancing right on top of remaining food!

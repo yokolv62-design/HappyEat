@@ -7,7 +7,8 @@
  */
 
 :root {
-  --bg-outer: #140b06;
+  color-scheme: dark;
+  --bg-outer: #1d1008;
   --wood-dark: #25140c;
   --cream-text: #fffaf0;
   --gold-accent: #ffe294;
@@ -29,15 +30,27 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html,
+html {
+  margin: 0;
+  padding: 0;
+  block-size: 100%;
+  background-color: var(--bg-outer);
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
   padding: 0;
   min-block-size: 100dvh;
-  background: radial-gradient(circle at 50% 14%, #2d180e 0%, var(--bg-outer) 74%);
+  /* Explicit solid background-color is mandatory so iOS Safari (incl. Liquid Glass)
+     never samples transparent -> white for top status bar & bottom toolbar chrome! */
+  background-color: var(--bg-outer);
+  background-image: radial-gradient(circle at 50% 14%, #2d180e 0%, var(--bg-outer) 74%);
+  background-repeat: no-repeat;
   color: var(--cream-text);
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   overflow-wrap: break-word;
+  overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -128,17 +141,27 @@ button {
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 540px) {
+  html,
+  body {
+    block-size: 100%;
+    overflow: hidden;
+  }
+
   .app-layout {
     padding: 0;
     gap: 0;
+    min-block-size: 100%;
   }
 
+  /* Keep fixed dev-bar right-hugging (narrower than 88% viewport) so iOS Safari
+     never samples its transparent box as a full-width top header bar! */
   .dev-bar {
     position: fixed;
-    top: max(6px, env(safe-area-inset-top, 0px));
-    left: 8px;
-    right: 8px;
+    top: calc(env(safe-area-inset-top, 0px) + 6px);
+    left: auto;
+    right: max(8px, env(safe-area-inset-right, 0px));
+    max-inline-size: calc(100vw - 16px);
     z-index: 30;
     justify-content: flex-end;
     pointer-events: none;
@@ -151,12 +174,38 @@ button {
     min-block-size: 30px;
   }
 
+  /* True edge-to-edge full-viewport canvas under viewport-fit=cover (eliminates
+     iOS Safari top status-bar & bottom toolbar white gaps) */
   .stage-shell {
-    inline-size: 100vw;
-    block-size: 100dvh;
+    position: fixed;
+    inset: 0;
+    inline-size: auto;
+    block-size: auto;
     aspect-ratio: auto;
     border-radius: 0;
     box-shadow: none;
+    content-visibility: visible;
+    background-color: var(--bg-outer);
+  }
+
+  /* Guarantee safe-area clearance on notched / Dynamic Island iPhones */
+  .status-capsule {
+    top: max(11.25%, calc(env(safe-area-inset-top, 0px) + 44px));
+  }
+
+  .back-pill,
+  .closeup-header,
+  .fever-banner,
+  .caption-table {
+    top: max(16%, calc(env(safe-area-inset-top, 0px) + 84px));
+  }
+
+  .control-dock {
+    bottom: max(18.8%, calc(env(safe-area-inset-bottom, 0px) + 20px));
+  }
+
+  .caption-guide {
+    bottom: max(27.6%, calc(env(safe-area-inset-bottom, 0px) + 96px));
   }
 }
 
