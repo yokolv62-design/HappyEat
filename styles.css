@@ -196,6 +196,7 @@ button {
   .back-pill,
   .closeup-header,
   .fever-banner,
+  .heat-banner,
   .caption-table {
     top: max(16%, calc(env(safe-area-inset-top, 0px) + 84px));
   }
@@ -306,6 +307,11 @@ button {
 
 .cap-lbl-heat.is-cool {
   color: #a8f0ff;
+}
+
+.cap-lbl-heat.is-hot {
+  color: #ff8a5b;
+  font-weight: 800;
 }
 
 .cap-val {
@@ -523,6 +529,57 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* === 4b. Slim Heat / Overheat Alert Pill === */
+.heat-banner {
+  position: absolute;
+  top: 16.1%;
+  left: 52.5%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: calc(28 * var(--u));
+  padding: 0 calc(11 * var(--u));
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 224, 180, 0.14) 0%, rgba(255, 224, 180, 0) 48%),
+    rgba(88, 22, 10, 0.80);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 168, 98, 0.66);
+  box-shadow: 0 calc(3 * var(--u)) calc(14 * var(--u)) rgba(232, 68, 24, 0.34);
+  color: #fff2df;
+  font-size: calc(10.2 * var(--u));
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 11;
+  opacity: 0;
+  transform: translate3d(-50%, calc(-8 * var(--u)), 0) scale(0.94);
+  transition: opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.stage-shell[data-view="table"] .heat-banner {
+  left: 38%;
+}
+
+.heat-banner.is-visible {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
+}
+
+.heat-banner.is-full {
+  background:
+    linear-gradient(180deg, rgba(255, 232, 192, 0.20) 0%, rgba(255, 160, 80, 0) 48%),
+    rgba(136, 20, 8, 0.88);
+  border-color: rgba(255, 212, 112, 0.90);
+  box-shadow:
+    0 calc(3 * var(--u)) calc(16 * var(--u)) rgba(255, 72, 24, 0.56),
+    0 0 calc(16 * var(--u)) rgba(255, 186, 66, 0.32);
+  color: #fff9e6;
+}
+
 /* === 5. Zero-Border Editorial Stage Captions ===
  * Three statically anchored layers transitioning ONLY opacity & transform.
  */
@@ -578,9 +635,9 @@ button {
   border: 0;
 }
 
-/* 5b. Close-Up pre-first-bite bottom guide (clears bottom seasoning dock cleanly!) */
+/* 5b. Close-Up pre-first-bite bottom guide (clears bottom seasoning dock & left golden arc cleanly!) */
 .caption-guide {
-  left: 42%;
+  left: 48.5%;
   bottom: 27.6%;
   transform: translate3d(-50%, calc(8 * var(--u)), 0);
   text-align: center;
@@ -622,7 +679,7 @@ button {
 
 /* 5c. Single-dish clean-plate editorial finale (Viral-reference closing typography) */
 .caption-clear {
-  left: 43.33%;
+  left: 48%;
   top: 48%;
   transform: translate3d(-50%, calc(14 * var(--u)), 0) scale(0.96);
   text-align: center;
@@ -818,7 +875,73 @@ button {
   }
 }
 
-/* Refined Bottom-Right Frosted-Ice Iced Cola Button */
+/* Refined Bottom-Right Frosted-Ice Iced Cola Button + Drink Callout Bubble */
+.cola-wrap {
+  position: relative;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
+.cola-callout {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 9 * var(--u));
+  display: inline-flex;
+  align-items: center;
+  padding: calc(5 * var(--u)) calc(9 * var(--u));
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(220, 252, 255, 0.16) 0%, rgba(220, 252, 255, 0) 48%),
+    rgba(8, 52, 72, 0.86);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(168, 240, 255, 0.66);
+  box-shadow: 0 calc(3 * var(--u)) calc(12 * var(--u)) rgba(18, 168, 208, 0.32);
+  color: #e8fcff;
+  font-size: calc(10.2 * var(--u));
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, calc(6 * var(--u)), 0) scale(0.92);
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.cola-callout::after {
+  content: "";
+  position: absolute;
+  right: calc(28 * var(--u));
+  top: 100%;
+  border-width: calc(5 * var(--u)) calc(5 * var(--u)) 0;
+  border-style: solid;
+  border-color: rgba(168, 240, 255, 0.72) transparent transparent;
+}
+
+.cola-callout.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.cola-callout.is-urgent {
+  border-color: rgba(208, 250, 255, 0.92);
+  box-shadow: 0 calc(3 * var(--u)) calc(16 * var(--u)) rgba(56, 217, 245, 0.48);
+}
+
+.cola-callout.is-critical {
+  background:
+    linear-gradient(180deg, rgba(255, 224, 152, 0.22) 0%, rgba(255, 110, 48, 0) 50%),
+    rgba(136, 24, 10, 0.92);
+  border-color: rgba(255, 224, 118, 0.92);
+  box-shadow: 0 calc(3 * var(--u)) calc(16 * var(--u)) rgba(255, 76, 24, 0.56);
+  color: #fffbe6;
+}
+
+.cola-callout.is-critical::after {
+  border-color: rgba(255, 224, 118, 0.92) transparent transparent;
+}
+
 .cola-btn {
   position: relative;
   display: flex;
@@ -950,6 +1073,38 @@ button {
 
   .caption-clear.is-visible .clear-hint {
     animation: hint-breathe 1.4s ease-in-out infinite alternate;
+  }
+
+  .heat-banner.is-full {
+    animation: heat-pulse 0.62s ease-in-out infinite alternate;
+  }
+
+  .cola-callout.is-visible {
+    animation: callout-bob 0.95s ease-in-out infinite alternate;
+  }
+
+  .cola-callout.is-critical {
+    animation: callout-bob 0.52s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes heat-pulse {
+  from {
+    opacity: 0.88;
+    transform: translate3d(-50%, 0, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1.04);
+  }
+}
+
+@keyframes callout-bob {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(0, calc(-3.5 * var(--u)), 0) scale(1.02);
   }
 }
 
@@ -1105,6 +1260,142 @@ dialog::backdrop {
   color: rgba(248, 228, 198, 0.88);
 }
 
+/* Eating IQ (吃商综合评分) Card */
+.res-iq-card {
+  position: relative;
+  text-align: left;
+  padding: 12px 14px 11px;
+  background:
+    radial-gradient(circle at 86% 14%, rgba(255, 206, 98, 0.18), transparent 56%),
+    linear-gradient(180deg, rgba(255, 232, 178, 0.10) 0%, rgba(255, 200, 120, 0.04) 100%);
+  border: 1px solid rgba(255, 220, 146, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 220, 0.16), 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+
+.iq-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.iq-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: rgba(255, 230, 186, 0.88);
+}
+
+.iq-grade {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 28px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  color: #fffaf0;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 240, 208, 0.32);
+}
+
+.iq-grade.grade-sss {
+  background: linear-gradient(135deg, #ffe066, #ff6b2b, #e63946);
+  border-color: #fff3b0;
+  color: #2c1005;
+  box-shadow: 0 0 14px rgba(255, 198, 70, 0.55);
+}
+
+.iq-grade.grade-s {
+  background: linear-gradient(135deg, #f59e0b, #dc3f26);
+  border-color: rgba(255, 232, 166, 0.72);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.38);
+}
+
+.iq-grade.grade-a {
+  background: linear-gradient(135deg, #0b7ea8, #14a5c9);
+  border-color: rgba(168, 240, 255, 0.62);
+}
+
+.iq-grade.grade-b {
+  background: linear-gradient(135deg, #2d8a5b, #40a574);
+  border-color: rgba(176, 242, 206, 0.52);
+}
+
+.iq-grade.grade-c {
+  background: rgba(182, 126, 72, 0.48);
+  border-color: rgba(255, 224, 178, 0.36);
+}
+
+.iq-score-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  margin-top: 6px;
+}
+
+.iq-score {
+  font-size: 36px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #fffbe6 0%, #ffd666 60%, #ff9f38 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.42));
+}
+
+.iq-unit {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(255, 230, 178, 0.9);
+  margin-right: auto;
+}
+
+.res-iq-card .res-title-badge {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
+.iq-track {
+  margin-top: 9px;
+  inline-size: 100%;
+  block-size: 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 228, 186, 0.14);
+  overflow: hidden;
+}
+
+.iq-fill {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #48cae4 0%, #ffc640 52%, #ff5a2a 100%);
+  transform-origin: 0 50%;
+  transform: scaleX(var(--iq, 0));
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.iq-formula {
+  margin-top: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 228, 178, 0.84);
+  font-variant-numeric: tabular-nums;
+}
+
+.res-iq-card .res-title-desc {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: rgba(248, 232, 208, 0.86);
+}
+
 .compare-strip {
   display: flex;
   align-items: center;
@@ -1242,4 +1533,106 @@ dialog::backdrop {
   font-size: 9px;
   color: rgba(226, 200, 170, 0.80);
   font-variant-numeric: tabular-nums;
+}
+
+/* === 8. Midnight Free Dish Ordering Dialog (#order-dialog) === */
+.order-summary {
+  text-align: center;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 212, 130, 0.08);
+  border: 1px solid rgba(255, 220, 152, 0.24);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold-accent);
+  margin-bottom: 10px;
+}
+
+.order-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--amber-soft);
+  margin: 8px 0 6px;
+}
+
+.order-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.order-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 4px;
+  min-block-size: var(--target-size);
+  border-radius: 12px;
+  background: rgba(18, 9, 5, 0.62);
+  border: 1px solid rgba(255, 214, 158, 0.22);
+  color: #fff4e2;
+  transition: transform 0.14s ease, opacity 0.16s ease;
+}
+
+.order-card:active {
+  transform: scale(0.95);
+}
+
+.order-card.is-selected {
+  border-color: rgba(255, 224, 128, 0.84);
+  background:
+    linear-gradient(180deg, rgba(255, 232, 168, 0.14) 0%, rgba(255, 232, 168, 0) 48%),
+    rgba(92, 46, 20, 0.68);
+  box-shadow: 0 0 12px rgba(255, 204, 96, 0.26);
+}
+
+.order-card.is-special.is-selected {
+  border-color: #ffe066;
+  background:
+    linear-gradient(180deg, rgba(255, 224, 128, 0.20) 0%, rgba(255, 224, 128, 0) 50%),
+    rgba(42, 92, 62, 0.56);
+  box-shadow: 0 0 14px rgba(132, 232, 166, 0.28);
+}
+
+.order-card-badge {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--gold-accent);
+}
+
+.order-card-icon {
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.order-card-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.order-card-tag {
+  font-size: 8.8px;
+  color: rgba(232, 204, 170, 0.80);
+  text-align: center;
+  line-height: 1.15;
+}
+
+.order-actions-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.order-actions-row .btn-secondary {
+  padding: 9px 10px;
+  font-size: 12.5px;
 }

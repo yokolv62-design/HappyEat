@@ -779,6 +779,344 @@ function bakeSquidFoilFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha, se
   return { canvas: foilCanvas, rgba: finalData };
 }
 
+function isVesselMode(cfg) {
+  return cfg.mode === "foil_bowl" || cfg.mode === "bowl_broth";
+}
+
+function buildCeramicBowlMasks(outerRGBA, origAlpha, cfg) {
+  const W = WORK_SIZE;
+  let sumX = 0;
+  let sumY = 0;
+  let cnt = 0;
+  let minX = W;
+  let maxX = 0;
+  let minY = W;
+  let maxY = 0;
+
+  for (let y = 0; y < W; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      if (origAlpha[row + x] > 0.5) {
+        sumX += x;
+        sumY += y;
+        cnt++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  const cx = cnt > 0 ? sumX / cnt : W * 0.5;
+  const cy = cnt > 0 ? sumY / cnt : W * 0.5;
+  const rx = cnt > 0 ? (maxX - minX) * 0.5 : W * 0.42;
+  const ry = cnt > 0 ? (maxY - minY) * 0.5 : W * 0.42;
+  const outerR = Math.max(40, (rx + ry) * 0.5);
+  const innerR = outerR * (cfg.bowlInnerRatio ?? 0.855);
+
+  const innerBasin = new Float32Array(W * W);
+  const silverRim = new Float32Array(W * W);
+
+  for (let y = 0; y < W; y++) {
+    const row = y * W;
+    const dy = y - cy;
+    for (let x = 0; x < W; x++) {
+      const idx = row + x;
+      const a = origAlpha[idx];
+      if (a <= 0.004) continue;
+      const dx = x - cx;
+      const dist = Math.hypot(dx, dy);
+      silverRim[idx] = a * smoothstep(innerR - 4 * SCALE, innerR + 4 * SCALE, dist);
+      innerBasin[idx] = a * smoothstep(innerR + 2 * SCALE, innerR - 7 * SCALE, dist);
+    }
+  }
+
+  return { silverRim, innerBasin, squidBody: null, bowlCx: cx, bowlCy: cy, bowlInnerR: innerR };
+}
+
+// Pre-bake glossy fiery crimson red-oil broth floor inside the intact dark stoneware bowl / 9-grid pot!
+function bakeLuosifenBrothFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha, cx, cy, innerR, seed, cfg = {}) {
+  const W = WORK_SIZE;
+  const rng = createRng(seed + 31);
+  const drawNoodles = cfg.brothNoodles !== false;
+  const drawGrid = Boolean(cfg.brothGrid);
+  const floorCanvas = document.createElement("canvas");
+  floorCanvas.width = W;
+  floorCanvas.height = W;
+  const fctx = floorCanvas.getContext("2d");
+  const imgData = fctx.createImageData(W, W);
+  const dst = imgData.data;
+
+  const oilNoise = makeFbm2D(W, W, [[46, 0.52], [20, 0.30], [9, 0.18]], seed + 73);
+  const oilDepth = new Float32Array(W * W);
+
+  for (let y = 0; y < W; y++) {
+    const row = y * W;
+    const dy = y - cy;
+    for (let x = 0; x < W; x++) {
+      const idx = row + x;
+      const a = origAlpha[idx];
+      if (a <= 0.004) continue;
+      const dx = x - cx;
+      const rNorm = Math.min(1.2, Math.hypot(dx, dy) / Math.max(1, innerR));
+      const n = oilNoise[idx];
+
+      // Subtle deeper concave ceramic rim AO (heavier under top-left inner wall matching LIGHT_KEY)
+      const dirDot = (dx / (Math.hypot(dx, dy) + 1e-4)) * LIGHT_KEY[0] + (dy / (Math.hypot(dx, dy) + 1e-4)) * LIGHT_KEY[1];
+      const rimShade = smoothstep(0.62, 1.0, rNorm) * (0.45 + 0.55 * smoothstep(-0.2, 0.85, dirDot));
+      const poolGlow = smoothstep(0.95, 0.10, rNorm);
+
+      // Rich red-oil broth ramp: dark mahogany edge -> fiery crimson -> luminous chili-oil amber pools
+      let fr = 69 + 132 * poolGlow + 26 * Math.sin(n * 4.5 + rNorm * 2.2);
+      let fg = 12 + 42 * poolGlow + 20 * Math.max(0, n);
+      let fb = 4 + 16 * poolGlow + 6 * Math.max(0, n);
+
+      // Golden floating chili-oil rings / pools
+      const ring = smoothstep(0.18, 0.58, n + 0.18 * Math.sin(rNorm * 9.0 + n * 5.0));
+      fr = fr * (1 - ring * 0.28) + 236 * ring * 0.28;
+      fg = fg * (1 - ring * 0.34) + 116 * ring * 0.34;
+      fb = fb * (1 - ring * 0.28) + 32 * ring * 0.28;
+
+      const ao = 1 - rimShade * 0.56;
+      oilDepth[idx] = 0.22 + 0.78 * poolGlow * (0.65 + 0.35 * ring);
+      const p4 = idx * 4;
+      dst[p4] = clamp(fr * ao, 0, 255) | 0;
+      dst[p4 + 1] = clamp(fg * ao, 0, 255) | 0;
+      dst[p4 + 2] = clamp(fb * ao, 0, 255) | 0;
+      dst[p4 + 3] = clamp(a * 255, 0, 255) | 0;
+    }
+  }
+
+  // Blinn-Phong glossy red-oil surface specular highlights using HALF_KEY & HALF_FILL
+  const depthBlur = boxBlurFull(oilDepth, W, W, 3.0, 2);
+  for (let y = 1; y < W - 1; y++) {
+    const row = y * W;
+    for (let x = 1; x < W - 1; x++) {
+      const idx = row + x;
+      if (innerBasin[idx] <= 0.18) continue;
+      const gx = (depthBlur[idx + 1] - depthBlur[idx - 1]) * 0.5;
+      const gy = (depthBlur[idx + W] - depthBlur[idx - W]) * 0.5;
+      const onx = -gx * 9.5 - Math.cos(oilNoise[idx] * 6.2) * 0.08;
+      const ony = -gy * 9.5 - Math.sin(oilNoise[idx] * 6.2) * 0.08;
+      const oLen = Math.hypot(onx, ony, 1.0);
+      const nhk = clamp((onx / oLen) * HALF_KEY[0] + (ony / oLen) * HALF_KEY[1] + (1 / oLen) * HALF_KEY[2], 0, 1);
+      const nhf = clamp((onx / oLen) * HALF_FILL[0] + (ony / oLen) * HALF_FILL[1] + (1 / oLen) * HALF_FILL[2], 0, 1);
+      const spec = (Math.pow(nhk, 34) * 140 + Math.pow(nhk, 88) * 95 + Math.pow(nhf, 40) * 48) * innerBasin[idx];
+      if (spec > 0.5) {
+        const p4 = idx * 4;
+        dst[p4] = clamp(dst[p4] + spec * 1.0, 0, 255) | 0;
+        dst[p4 + 1] = clamp(dst[p4 + 1] + spec * 0.86, 0, 255) | 0;
+        dst[p4 + 2] = clamp(dst[p4 + 2] + spec * 0.66, 0, 255) | 0;
+      }
+    }
+  }
+  fctx.putImageData(imgData, 0, 0);
+
+  // Collect valid broth interior points
+  const basinPts = [];
+  for (let y = 20; y < W - 20; y += 6) {
+    for (let x = 20; x < W - 20; x += 6) {
+      if (innerBasin[y * W + x] > 0.54) basinPts.push(x, y);
+    }
+  }
+  const nBasin = basinPts.length >> 1;
+
+  if (nBasin > 20) {
+    // 1) 7 stray translucent red-oil-coated white rice noodle wisps curling inside the broth (luosifen only)
+    if (drawNoodles) {
+      fctx.save();
+      fctx.lineCap = "round";
+      fctx.lineJoin = "round";
+      for (let n = 0; n < 7; n++) {
+        const bi = ((rng() * nBasin) | 0) * 2;
+        let sx = basinPts[bi];
+        let sy = basinPts[bi + 1];
+        let ang = rng() * Math.PI * 2;
+        const curv = (rng() - 0.5) * 0.62;
+        const pts = [[sx, sy]];
+        for (let st = 0; st < 7; st++) {
+          ang += curv + (rng() - 0.5) * 0.28;
+          sx += Math.cos(ang) * (6 + rng() * 5);
+          sy += Math.sin(ang) * (6 + rng() * 5);
+          const ix = clamp(sx | 0, 0, W - 1);
+          const iy = clamp(sy | 0, 0, W - 1);
+          if (innerBasin[iy * W + ix] < 0.38) break;
+          pts.push([sx, sy]);
+        }
+        if (pts.length < 3) continue;
+
+        const traceNoodle = (ox, oy) => {
+          fctx.beginPath();
+          fctx.moveTo(pts[0][0] + ox, pts[0][1] + oy);
+          for (let k = 1; k < pts.length - 1; k++) {
+            const mx = (pts[k][0] + pts[k + 1][0]) * 0.5 + ox;
+            const my = (pts[k][1] + pts[k + 1][1]) * 0.5 + oy;
+            fctx.quadraticCurveTo(pts[k][0] + ox, pts[k][1] + oy, mx, my);
+          }
+          const last = pts[pts.length - 1];
+          fctx.lineTo(last[0] + ox, last[1] + oy);
+        };
+
+        traceNoodle(1.6, 2.0);
+        fctx.strokeStyle = "rgba(48, 8, 2, 0.44)";
+        fctx.lineWidth = 4.6;
+        fctx.stroke();
+
+        traceNoodle(0, 0);
+        fctx.strokeStyle = "rgba(232, 168, 134, 0.62)";
+        fctx.lineWidth = 3.2;
+        fctx.stroke();
+
+        traceNoodle(-0.5, -0.5);
+        fctx.strokeStyle = "rgba(255, 244, 228, 0.58)";
+        fctx.lineWidth = 1.1;
+        fctx.stroke();
+      }
+      fctx.restore();
+    }
+
+    // 2) Sample real golden pickled bamboo shoot bits, crushed crimson chili flakes & bright scallions
+    const bambooSrc = [];
+    const chiliSrc = [];
+    const scallionSrc = [];
+    for (let y = 6; y < innerH - 6; y += 2) {
+      for (let x = 6; x < innerW - 6; x += 2) {
+        const p4 = (y * innerW + x) * 4;
+        const r = innerRGBA[p4];
+        const g = innerRGBA[p4 + 1];
+        const b = innerRGBA[p4 + 2];
+        if (r > 180 && g > 125 && g < 215 && b < 115) {
+          bambooSrc.push(x, y);
+        } else if (r > 140 && g < 55 && b < 45) {
+          chiliSrc.push(x, y);
+        } else if (g > r + 14 && g > b + 20 && g > 75) {
+          scallionSrc.push(x, y);
+        }
+      }
+    }
+
+    const innerCanvas = document.createElement("canvas");
+    innerCanvas.width = innerW;
+    innerCanvas.height = innerH;
+    const ictx = innerCanvas.getContext("2d");
+    const iImgData = ictx.createImageData(innerW, innerH);
+    iImgData.data.set(innerRGBA);
+    ictx.putImageData(iImgData, 0, 0);
+
+    const stampBits = (srcList, count, minSz, maxSz) => {
+      const nSrc = srcList.length >> 1;
+      if (nSrc < 10) return;
+      for (let i = 0; i < count; i++) {
+        const bi = ((rng() * nBasin) | 0) * 2;
+        const dx = basinPts[bi] + (rng() - 0.5) * 14;
+        const dy = basinPts[bi + 1] + (rng() - 0.5) * 14;
+        const ix = clamp(dx | 0, 8, W - 9);
+        const iy = clamp(dy | 0, 8, W - 9);
+        if (innerBasin[iy * W + ix] < 0.44) continue;
+
+        const sz = minSz + rng() * (maxSz - minSz);
+        const si = ((rng() * nSrc) | 0) * 2;
+        const sx = clamp(srcList[si], sz, innerW - sz - 1);
+        const sy = clamp(srcList[si + 1], sz, innerH - sz - 1);
+
+        const nv = 5 + ((rng() * 3) | 0);
+        const a0 = rng() * Math.PI * 2;
+        const poly = [];
+        for (let v = 0; v < nv; v++) {
+          const a = a0 + (v / nv) * Math.PI * 2;
+          const r = sz * (0.48 + rng() * 0.48);
+          poly.push([Math.cos(a) * r, Math.sin(a) * r]);
+        }
+
+        fctx.save();
+        fctx.translate(dx + 1.2, dy + 1.6);
+        fctx.fillStyle = "rgba(42, 6, 2, 0.42)";
+        fctx.beginPath();
+        poly.forEach((p, idx) => (idx === 0 ? fctx.moveTo(p[0], p[1]) : fctx.lineTo(p[0], p[1])));
+        fctx.closePath();
+        fctx.fill();
+        fctx.restore();
+
+        fctx.save();
+        fctx.translate(dx, dy);
+        fctx.beginPath();
+        poly.forEach((p, idx) => (idx === 0 ? fctx.moveTo(p[0], p[1]) : fctx.lineTo(p[0], p[1])));
+        fctx.closePath();
+        fctx.clip();
+        fctx.drawImage(innerCanvas, sx - sz, sy - sz, sz * 2, sz * 2, -sz, -sz, sz * 2, sz * 2);
+        fctx.restore();
+      }
+    };
+
+    stampBits(bambooSrc, 26, 2.8, 5.8);
+    stampBits(chiliSrc, 38, 2.0, 4.4);
+    stampBits(scallionSrc, 22, 2.4, 4.8);
+  }
+
+  // Subtle floating glistening chili-oil bubble rings
+  fctx.save();
+  for (let i = 0; i < 14; i++) {
+    const a = i * 2.39996 + rng() * 0.35;
+    const dist = (0.14 + Math.pow(rng(), 0.7) * 0.72) * innerR;
+    const ox = cx + Math.cos(a) * dist;
+    const oy = cy + Math.sin(a) * dist;
+    const r = 3.5 + rng() * 8.5;
+    const oilGrad = fctx.createRadialGradient(ox - r * 0.25, oy - r * 0.25, r * 0.1, ox, oy, r);
+    oilGrad.addColorStop(0, "rgba(255, 224, 152, 0.34)");
+    oilGrad.addColorStop(0.55, "rgba(232, 82, 22, 0.18)");
+    oilGrad.addColorStop(0.9, "rgba(255, 168, 72, 0.42)");
+    oilGrad.addColorStop(1, "rgba(255, 168, 72, 0)");
+    fctx.fillStyle = oilGrad;
+    fctx.beginPath();
+    fctx.arc(ox, oy, r, 0, Math.PI * 2);
+    fctx.fill();
+  }
+  fctx.restore();
+
+  // Iconic brushed-steel 9-grid divider bars clipped cleanly inside the hotpot basin!
+  if (drawGrid) {
+    fctx.save();
+    fctx.beginPath();
+    fctx.arc(cx, cy, innerR * 0.99, 0, Math.PI * 2);
+    fctx.clip();
+
+    const off = innerR * 0.34;
+    const drawBar = (x1, y1, x2, y2) => {
+      fctx.lineCap = "butt";
+      fctx.strokeStyle = "rgba(32, 8, 4, 0.55)";
+      fctx.lineWidth = 8.5 * SCALE;
+      fctx.beginPath();
+      fctx.moveTo(x1 + 2.2, y1 + 2.6);
+      fctx.lineTo(x2 + 2.2, y2 + 2.6);
+      fctx.stroke();
+
+      fctx.strokeStyle = "#8a929c";
+      fctx.lineWidth = 6.2 * SCALE;
+      fctx.beginPath();
+      fctx.moveTo(x1, y1);
+      fctx.lineTo(x2, y2);
+      fctx.stroke();
+
+      fctx.strokeStyle = "#e3e8ee";
+      fctx.lineWidth = 2.0 * SCALE;
+      fctx.beginPath();
+      fctx.moveTo(x1 - 0.8, y1 - 0.8);
+      fctx.lineTo(x2 - 0.8, y2 - 0.8);
+      fctx.stroke();
+    };
+
+    drawBar(cx - off, cy - innerR, cx - off, cy + innerR);
+    drawBar(cx + off, cy - innerR, cx + off, cy + innerR);
+    drawBar(cx - innerR, cy - off, cx + innerR, cy - off);
+    drawBar(cx - innerR, cy + off, cx + innerR, cy + off);
+    fctx.restore();
+  }
+
+  const finalData = fctx.getImageData(0, 0, W, W).data;
+  return { canvas: floorCanvas, rgba: finalData };
+}
+
 // Pre-cut 24 real polygonal crumb sprite chips directly from dish_*.webp!
 function buildCrumbSpriteBank(dishImg, outerRGBA, seed) {
   const W = WORK_SIZE;
@@ -854,8 +1192,8 @@ function updateDynamicShadow(dishState) {
   const BW = 56;  // 1/8 res for wide soft bottom-right cast shadow
   const { dishCanvas, shadowTightCanvas, shadowSoftCanvas, dishDef } = dishState;
 
-  // For foil bowl (squid), shadow silhouette is the intact tin-foil boat (never shrinks!)
-  const srcCanvas = dishDef.biteCfg.mode === "foil_bowl" ? dishState.intactDishCanvas : dishCanvas;
+  // For vessel bowls (squid foil boat & luosifen ceramic bowl), shadow silhouette never shrinks!
+  const srcCanvas = isVesselMode(dishDef.biteCfg) ? dishState.intactDishCanvas : dishCanvas;
 
   // Tight AO shadow canvas (112x112)
   const tctx = shadowTightCanvas.getContext("2d");
@@ -952,6 +1290,8 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
   let innerBasin = null;
   let squidBody = null;
   let foilFloorRGBA = null;
+  let bowlCx = W * 0.5;
+  let bowlCy = W * 0.5;
   let underCanvas = null;
   let underShadowCanvas = null;
   let stickAlpha = null;
@@ -963,6 +1303,15 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
     squidBody = masks.squidBody;
     const foil = bakeSquidFoilFloor(innerRGBA, iw, ih, innerBasin, origAlpha, cfg.seed);
     foilFloorRGBA = foil.rgba;
+  } else if (cfg.mode === "bowl_broth") {
+    const masks = buildCeramicBowlMasks(outerRGBA, origAlpha, cfg);
+    silverRim = masks.silverRim;
+    innerBasin = masks.innerBasin;
+    squidBody = null;
+    bowlCx = masks.bowlCx;
+    bowlCy = masks.bowlCy;
+    const broth = bakeLuosifenBrothFloor(innerRGBA, iw, ih, innerBasin, origAlpha, masks.bowlCx, masks.bowlCy, masks.bowlInnerR, cfg.seed, cfg);
+    foilFloorRGBA = broth.rgba;
   } else if (cfg.sticks && cfg.sticks.length > 0) {
     const baked = bakeBambooSticks(cfg.sticks, Boolean(cfg.charredStickTip), cfg.seed);
     underCanvas = baked.canvas;
@@ -976,7 +1325,7 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
     const row = y * W;
     for (let x = 0; x < W; x += 2) {
       const idx = row + x;
-      if (cfg.mode === "foil_bowl") {
+      if (isVesselMode(cfg)) {
         if (innerBasin[idx] > 0.45 && silverRim[idx] < 0.35) initialEdible++;
       } else {
         if (origAlpha[idx] > 0.45) initialEdible++;
@@ -1013,7 +1362,7 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
   let edibleMaskCanvas = null;
   let edibleMaskCtx = null;
   let edibleMaskImgData = null;
-  if (cfg.mode === "foil_bowl") {
+  if (isVesselMode(cfg)) {
     edibleMaskCanvas = document.createElement("canvas");
     edibleMaskCanvas.width = W;
     edibleMaskCanvas.height = W;
@@ -1055,6 +1404,8 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
     innerBasin,
     squidBody,
     foilFloorRGBA,
+    bowlCx,
+    bowlCy,
     underCanvas,
     underShadowCanvas,
     stickAlpha,
@@ -1324,7 +1675,7 @@ function shadeDirtyRect(dishState, dirtyX0, dirtyY0, dirtyX1, dirtyY1, recordCli
   const foilFloorRGBA = dishState.foilFloorRGBA || DUMMY_U8;
   const dst = dishState.dishImgData.data;
 
-  const isFoil = cfg.mode === "foil_bowl";
+  const isFoil = isVesselMode(cfg);
   const isTanghulu = cfg.mode === "tanghulu";
   const hasSquidBody = (cfg.whiteMeatBoost || 0) > 0 && dishState.squidBody !== null;
   const whiteMeatBoost = cfg.whiteMeatBoost || 0;
@@ -1757,7 +2108,7 @@ function pruneIslandsAndHorns(dishState, bboxOut) {
   const W = WORK_SIZE;
   const G = PRUNE_G;
   const cfg = dishState.cfg;
-  const isFoil = cfg.mode === "foil_bowl";
+  const isFoil = isVesselMode(cfg);
   const biteSdf = dishState.biteSdf;
   const origAlpha = dishState.origAlpha;
   const silverRim = dishState.silverRim || DUMMY_F32;
@@ -1917,7 +2268,7 @@ function pruneIslandsAndHorns(dishState, bboxOut) {
 function applyBiteSdfAndShade(dishState, biteSpecs, recordCliff = true) {
   const W = WORK_SIZE;
   const cfg = dishState.cfg;
-  const isFoil = cfg.mode === "foil_bowl";
+  const isFoil = isVesselMode(cfg);
   const tearAmp = cfg.tearAmp * SCALE;
   const skipLimit = 68 * SCALE + cfg.crustJaggedAmp * SCALE + 18;
   const silverRim = dishState.silverRim || DUMMY_F32;
@@ -2202,10 +2553,10 @@ function refreshFoilEdibleMask(dishState) {
 export function pruneSauceLayer(dishState) {
   if (!dishState || !dishState.sauceCtx) return;
   const W = WORK_SIZE;
-  if (dishState.cfg.mode === "foil_bowl") {
+  if (isVesselMode(dishState.cfg)) {
     refreshFoilEdibleMask(dishState);
   }
-  const maskCanvas = dishState.cfg.mode === "foil_bowl" ? dishState.edibleMaskCanvas : dishState.dishCanvas;
+  const maskCanvas = isVesselMode(dishState.cfg) ? dishState.edibleMaskCanvas : dishState.dishCanvas;
   const sctx = dishState.sauceCtx;
   sctx.save();
   sctx.globalCompositeOperation = "destination-in";
@@ -2229,7 +2580,7 @@ export function pruneSauceLayer(dishState) {
 export function sampleEdibleFoodPoints(dishState, count = 24) {
   const W = WORK_SIZE;
   const remain = dishState.remainAlpha;
-  const isFoil = dishState.cfg.mode === "foil_bowl";
+  const isFoil = isVesselMode(dishState.cfg);
   const rim = dishState.silverRim;
   const basin = dishState.innerBasin;
 
@@ -2358,7 +2709,7 @@ function measureRemainingRatio(dishState) {
     const row = y * W;
     for (let x = 0; x < W; x += 2) {
       const idx = row + x;
-      if (cfg.mode === "foil_bowl") {
+      if (isVesselMode(cfg)) {
         if (innerBasin[idx] > 0.45 && silverRim[idx] < 0.35 && remainAlpha[idx] > 0.45) count++;
       } else {
         if (remainAlpha[idx] > 0.45) count++;
@@ -2373,7 +2724,7 @@ function clearEntireDish(dishState) {
   const { cfg, remainAlpha, dishImgData, dishCtx, foilFloorRGBA, silverRim, outerRGBA, origAlpha } = dishState;
   const dst = dishImgData.data;
 
-  if (cfg.mode === "foil_bowl") {
+  if (isVesselMode(cfg)) {
     for (let i = 0; i < W * W; i++) {
       const p4 = i * 4;
       const prot = silverRim[i];
@@ -2434,8 +2785,8 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
   const W = WORK_SIZE;
   const cfg = dishState.cfg;
   const rng = dishState.rng;
-  // Allow big-bite golden arc hits (up to 1.48x) to carve a noticeably juicier mouthful!
-  const sizeBoost = clamp(isFever ? Math.max(scaleMult, 1.32) : scaleMult, 0.78, 1.48);
+  // Allow big-bite golden arc hits (up to 1.70x) to carve a noticeably juicier mouthful!
+  const sizeBoost = clamp(isFever ? Math.max(scaleMult, 1.38) : scaleMult, 0.78, 1.70);
 
   const biteSpecs = [];
   let impactX = clamp(fx, 20, W - 20);
@@ -2731,9 +3082,9 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
   }
 
   // =========================================================================
-  // MODE 3: TIN-FOIL GARLIC SQUID — Protected Silver Rim + Snowy Squid Cross-Section!
+  // MODE 3: VESSEL BOWLS (TIN-FOIL SQUID & CERAMIC LUOSIFEN) — Protected Rim!
   // =========================================================================
-  if (cfg.mode === "foil_bowl") {
+  if (isVesselMode(cfg)) {
     const basinCheck = (idx) => dishState.innerBasin[idx] > 0.32 && dishState.silverRim[idx] < 0.42;
     const ix = clamp(Math.round(fx), 0, W - 1);
     const iy = clamp(Math.round(fy), 0, W - 1);
@@ -2762,10 +3113,12 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
       by = nearest.y;
     }
 
-    // If clicking near the foil rim, nudge center slightly outward toward rim (silverRim shields it 100%!)
-    // so zero thin vermicelli slivers get trapped along the silver wall!
-    const dxCenter = bx - W * 0.5;
-    const dyCenter = by - W * 0.5;
+    // If clicking near the vessel rim, nudge center slightly outward toward rim (silverRim shields it 100%!)
+    // so zero thin noodle slivers get trapped along the protected wall!
+    const vesselCx = dishState.bowlCx ?? W * 0.5;
+    const vesselCy = dishState.bowlCy ?? W * 0.5;
+    const dxCenter = bx - vesselCx;
+    const dyCenter = by - vesselCy;
     const distFromCenter = Math.hypot(dxCenter, dyCenter);
     if (distFromCenter > 95 * SCALE) {
       const nudge = 18 * SCALE;
@@ -2777,10 +3130,12 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
     impactY = clamp(by, 24, W - 24);
 
     // Orient dental arch facing toward center of remaining food
-    const inwardAng = Math.atan2(W * 0.5 - impactY, W * 0.5 - impactX) + (rng() - 0.5) * 0.45;
-    stage = dishState.squidBody[clamp(Math.round(impactY), 0, W - 1) * W + clamp(Math.round(impactX), 0, W - 1)] > 0.35
-      ? "crack"
-      : "devour";
+    const inwardAng = Math.atan2(vesselCy - impactY, vesselCx - impactX) + (rng() - 0.5) * 0.45;
+    stage =
+      dishState.squidBody &&
+      dishState.squidBody[clamp(Math.round(impactY), 0, W - 1) * W + clamp(Math.round(impactX), 0, W - 1)] > 0.35
+        ? "crack"
+        : "devour";
 
     biteSpecs.push({
       cx: impactX,
@@ -3052,7 +3407,7 @@ export function isPointOnRemainingFood(dishState, fx, fy, searchRadius = 18) {
   const ix = clamp(Math.round(fx), 0, W - 1);
   const iy = clamp(Math.round(fy), 0, W - 1);
   if (dishState.remainAlpha[iy * W + ix] > 0.32) {
-    if (dishState.cfg.mode === "foil_bowl" && dishState.silverRim[iy * W + ix] > 0.5) {
+    if (isVesselMode(dishState.cfg) && dishState.silverRim[iy * W + ix] > 0.5) {
       return false;
     }
     return true;
@@ -3064,7 +3419,7 @@ export function isPointOnRemainingFood(dishState, fx, fy, searchRadius = 18) {
     fy,
     true,
     searchRadius,
-    dishState.cfg.mode === "foil_bowl" ? (idx) => dishState.silverRim[idx] < 0.45 : null
+    isVesselMode(dishState.cfg) ? (idx) => dishState.silverRim[idx] < 0.45 : null
   );
   return found !== null;
 }

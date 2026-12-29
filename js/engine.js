@@ -8,7 +8,7 @@
 //     vermicelli slurp streams + ring, slow-mo tanghulu finale), foreground iced cola pour + FEVER border,
 //     spicy red haze / fire puff, spotless victory sparkles, kraft pack-up bento box & compact SFX popups.
 
-import { DISHES, GAME_CONFIG } from "../data/gameData.js";
+import { ALL_DISHES, DISHES, GAME_CONFIG } from "../data/gameData.js";
 import {
   WORK_SIZE,
   SCALE,
@@ -29,11 +29,12 @@ const DRAG_TAP_THRESHOLD = 16;
 const DRAG_SNAP_DIST = 66;
 const DRAG_RELEASE_TEAR = 24;
 
-// Curved golden arc timing gauge geometry (placed cleanly in the right-side 15% strip x=464..510
-// for full-screen mini-program play, keeping the close-up hero food 100% unobstructed!)
-const ARC_CX = 306;
+// Curved golden arc timing gauge geometry (placed cleanly on the LEFT side x=30..75,
+// keeping the close-up hero food unobstructed and leaving room for the right 15% safe zone!)
+const ARC_CX = 230;
 const ARC_CY = 444;
-const GOLD_ARC_R = 204; // With ±0.68 rad: x spans 464.6..510, y spans 316..572
+const GOLD_ARC_R = 200; // Left-side arc centered at Math.PI: x spans 30..74.5, y spans 318..570
+const GOLD_ARC_MID = (GAME_CONFIG.goldArcMinAngle + GAME_CONFIG.goldArcMaxAngle) * 0.5;
 
 // Upper-right Clean-Plate & Bamboo Skewer Tower (below top HUD y=144, above skewers, left of x=459!)
 const TOWER_X = 388;
@@ -72,6 +73,8 @@ export class FeastEngine {
     this.bgBlurCanvas = null;
     this.assetsReady = false;
 
+    this.dishes = [...DISHES];
+    this._dishStateCache = new Map();
     this.dishStates = [];
 
     // Dual-camera state (Table Overview ↔ Macro Close-Up)
@@ -102,11 +105,11 @@ export class FeastEngine {
     // Curved golden arc timing gauge state (jq migration, zero cat paw!)
     this.goldActive = true;
     this.goldOscPhase = 0;
-    this.movingAngle = 0;
-    this.prevMovingAngle = 0;
-    this.targetAngle = 0;
+    this.movingAngle = GOLD_ARC_MID;
+    this.prevMovingAngle = GOLD_ARC_MID;
+    this.targetAngle = GOLD_ARC_MID;
     this.coincidenceFlash = 0;
-    this.coincidenceFlashAngle = 0;
+    this.coincidenceFlashAngle = GOLD_ARC_MID;
     this.hasPerfectBite = false;
 
     // 60fps tactile physics & atmosphere state
@@ -160,8 +163,8 @@ export class FeastEngine {
     const entries = [
       ["bg_table", "assets/bg_table.webp"],
       ["prop_cola", "assets/prop_cola.webp"],
-      ...DISHES.map((d) => [`dish_${d.id}`, d.asset]),
-      ...DISHES.map((d) => [`inner_${d.id}`, d.innerAsset]),
+      ...ALL_DISHES.map((d) => [`dish_${d.id}`, d.asset]),
+      ...ALL_DISHES.map((d) => [`inner_${d.id}`, d.innerAsset]),
     ];
 
     await Promise.all(
@@ -182,14 +185,28 @@ export class FeastEngine {
 
     this._bakeSoftBgTable();
 
-    this.dishStates = DISHES.map((dish, idx) => {
-      const dishImg = this.images[`dish_${dish.id}`];
-      const innerImg = this.images[`inner_${dish.id}`];
-      if (!dishImg || !innerImg) return null;
-      return createDishState(dish, idx, dishImg, innerImg);
-    });
-
     this.assetsReady = true;
+    this.setDishes(this.dishes);
+  }
+
+  setDishes(dishes) {
+    this.dishes = Array.isArray(dishes) && dishes.length > 0 ? dishes : [...DISHES];
+    if (!this.assetsReady) return;
+    this.dishStates = this.dishes.map((dish, idx) => {
+      let ds = this._dishStateCache.get(dish.id);
+      if (!ds) {
+        const dishImg = this.images[`dish_${dish.id}`];
+        const innerImg = this.images[`inner_${dish.id}`];
+        if (!dishImg || !innerImg) return null;
+        ds = createDishState(dish, idx, dishImg, innerImg);
+        this._dishStateCache.set(dish.id, ds);
+      } else {
+        ds.index = idx;
+        ds.dishDef = dish;
+        resetDishState(ds);
+      }
+      return ds;
+    });
     this.resetVisuals();
   }
 
@@ -246,11 +263,11 @@ export class FeastEngine {
 
     this.goldActive = true;
     this.goldOscPhase = 0;
-    this.movingAngle = 0;
-    this.prevMovingAngle = 0;
-    this.targetAngle = 0;
+    this.movingAngle = GOLD_ARC_MID;
+    this.prevMovingAngle = GOLD_ARC_MID;
+    this.targetAngle = GOLD_ARC_MID;
     this.coincidenceFlash = 0;
-    this.coincidenceFlashAngle = 0;
+    this.coincidenceFlashAngle = GOLD_ARC_MID;
     this.hasPerfectBite = false;
 
     this.slowMoTime = 0;
@@ -298,7 +315,7 @@ export class FeastEngine {
 
   repositionTargetAngle(dishIdx = 0) {
     if (dishIdx === 0 && !this.hasPerfectBite) {
-      this.targetAngle = 0;
+      this.targetAngle = GOLD_ARC_MID;
       return;
     }
     const minT = GAME_CONFIG.goldArcMinAngle + 0.16;
@@ -328,7 +345,7 @@ export class FeastEngine {
   }
 
   _getDishTransform(dishIndex) {
-    const dish = DISHES[dishIndex];
+    const dish = this.dishes[dishIndex];
     const tl = dish.tableLayout;
     const cl = dish.closeupLayout;
 
@@ -352,7 +369,7 @@ export class FeastEngine {
     let dx = 0;
     let dy = 0;
     if (this.activeDishIndex >= 0 && this.zoomT > 0.001) {
-      const sel = DISHES[this.activeDishIndex].tableLayout;
+      const sel = this.dishes[this.activeDishIndex].tableLayout;
       const vx = tl.cx - sel.cx;
       const vy = tl.cy - sel.cy;
       const l = Math.hypot(vx, vy) || 1;
@@ -404,8 +421,8 @@ export class FeastEngine {
     let bestIdx = -1;
     let bestNormD = Infinity;
 
-    for (let i = 0; i < DISHES.length; i++) {
-      const dish = DISHES[i];
+    for (let i = 0; i < this.dishes.length; i++) {
+      const dish = this.dishes[i];
       const tl = dish.tableLayout;
       const dishCenterY = tl.cy + 10;
       const dx = (pt.x - tl.cx) / (tl.hitRx + 8);
@@ -421,13 +438,13 @@ export class FeastEngine {
     const ds = this.dishStates[bestIdx];
     return {
       index: bestIdx,
-      dish: DISHES[bestIdx],
+      dish: this.dishes[bestIdx],
       cleared: Boolean(ds?.cleared),
     };
   }
 
   enterCloseup(dishIndex, { allowCleared = false } = {}) {
-    if (dishIndex < 0 || dishIndex >= DISHES.length || !this.assetsReady) return false;
+    if (dishIndex < 0 || dishIndex >= this.dishes.length || !this.assetsReady) return false;
     const ds = this.dishStates[dishIndex];
     if (!ds) return false;
     if (ds.cleared && !allowCleared) return false;
@@ -490,7 +507,7 @@ export class FeastEngine {
   // Smart target selector for hold-to-stretch (Cold Noodle) and continuous hold-to-slurp (Squid)
   biteAutoTarget(dishIndex, { isFever = false, scaleMult = 1.0, isPerfect = false, sfxWord = "", scoreGain = 0 } = {}) {
     const ds = this.dishStates[dishIndex];
-    const dish = DISHES[dishIndex];
+    const dish = this.dishes[dishIndex];
     if (!ds || ds.cleared || !dish) return null;
 
     // Sample a natural remaining edible coordinate on the dish so hold gestures always bite real food!
@@ -499,13 +516,17 @@ export class FeastEngine {
     let pickY = W * 0.48;
     const angleBias = ds.bites * 1.15;
     let found = false;
+    const isEdiblePixel = (idx) =>
+      ds.remainAlpha[idx] > 0.45 &&
+      (!ds.silverRim || ds.silverRim[idx] < 0.25) &&
+      (!ds.innerBasin || ds.innerBasin[idx] > 0.4);
     for (let attempt = 0; attempt < 28; attempt++) {
       const ang = angleBias + attempt * 0.85;
       const rad = (0.14 + (attempt % 5) * 0.08) * W;
       const cx = clamp(W * 0.5 + Math.cos(ang) * rad, 36, W - 36);
       const cy = clamp(W * 0.5 + Math.sin(ang) * rad * 0.78, 36, W - 36);
       const idx = ((cy | 0) * W) + (cx | 0);
-      if (ds.remainAlpha[idx] > 0.45 && (!ds.silverRimMask || ds.silverRimMask[idx] < 0.2)) {
+      if (isEdiblePixel(idx)) {
         pickX = cx;
         pickY = cy;
         found = true;
@@ -517,7 +538,7 @@ export class FeastEngine {
       outer: for (let y = 24; y < W - 24; y += 10) {
         const row = y * W;
         for (let x = 24; x < W - 24; x += 10) {
-          if (ds.remainAlpha[row + x] > 0.45 && (!ds.silverRimMask || ds.silverRimMask[row + x] < 0.2)) {
+          if (isEdiblePixel(row + x)) {
             pickX = x;
             pickY = y;
             break outer;
@@ -538,7 +559,7 @@ export class FeastEngine {
 
   _executeLogicalBite(dishIndex, lx, ly, { isFever = false, scaleMult = 1.0, isPerfect = false, sfxWord = "", scoreGain = 0 } = {}) {
     const ds = this.dishStates[dishIndex];
-    const dish = DISHES[dishIndex];
+    const dish = this.dishes[dishIndex];
     if (!ds || ds.cleared) return null;
 
     const prevSkewers = this._computeSkewerCount();
@@ -584,11 +605,13 @@ export class FeastEngine {
       this.launchFlyingSkewer(worldPt.x, worldPt.y);
     }
 
-    // Restrained compact SFX feedback (kept comfortably inside viewport, never clipping right edge)
+    // Restrained compact SFX feedback (highlight sits right beside the left golden arc)
     if (sfxWord) {
       const isHighlight = isPerfect || isFever;
-      const popX = isHighlight ? 416 : clamp(worldPt.x, 96, 396);
-      const popY = isHighlight ? ARC_CY + Math.sin(this.targetAngle) * GOLD_ARC_R - 26 : clamp(worldPt.y - 34, 232, 610);
+      const popX = isHighlight ? 128 : clamp(worldPt.x, 108, 412);
+      const popY = isHighlight
+        ? clamp(ARC_CY + Math.sin(this.targetAngle) * GOLD_ARC_R - 26, 224, 620)
+        : clamp(worldPt.y - 34, 232, 610);
       this.addSfxPopup(
         sfxWord,
         popX,
@@ -630,7 +653,7 @@ export class FeastEngine {
     if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
     const idx = this.activeDishIndex;
     const ds = this.dishStates[idx];
-    const dish = DISHES[idx];
+    const dish = this.dishes[idx];
     if (!ds || ds.cleared) return null;
 
     const pt = this.getLogicalPoint(clientX, clientY);
@@ -675,7 +698,7 @@ export class FeastEngine {
       return { dragging: false, pullDist: 0, snapped: false, biteResult: null, speed: 0 };
     }
     const idx = d.dishIndex;
-    const dish = DISHES[idx];
+    const dish = this.dishes[idx];
     const ds = this.dishStates[idx];
     if (!ds || ds.cleared) {
       d.active = false;
@@ -731,7 +754,7 @@ export class FeastEngine {
     const d = this._drag;
     if (!d.active) return { wasDrag: false, biteResult: null };
     const idx = d.dishIndex;
-    const dish = DISHES[idx];
+    const dish = this.dishes[idx];
     const maxDist = d.maxDist;
     const didSnap = d.didSnap;
     const startX = d.startLogX;
@@ -762,7 +785,7 @@ export class FeastEngine {
 
   applySauceToDish(dishIndex, sauce) {
     const ds = this.dishStates[dishIndex];
-    const dish = DISHES[dishIndex];
+    const dish = this.dishes[dishIndex];
     if (!ds || !dish || ds.cleared || !sauce) return null;
 
     const sampled = sampleEdibleFoodPoints(ds, 44);
@@ -1508,7 +1531,7 @@ export class FeastEngine {
   // ===========================================================================
 
   launchDishClearPlate(dishIndex) {
-    const dish = DISHES[dishIndex];
+    const dish = this.dishes[dishIndex];
     const cl = dish?.closeupLayout || { cx: 224, cy: 472 };
     const stackIdx = Math.max(0, this.clearedOrder.indexOf(dishIndex));
 
@@ -1564,7 +1587,7 @@ export class FeastEngine {
     });
   }
 
-  addSfxPopup(text, x, y, color = "#fff4d6", size = 24, sub = "") {
+  addSfxPopup(text, x, y, color = "#fff4d6", size = 24, sub = "", dur = 0.72) {
     if (this.sfxPopups.length >= 5) this.sfxPopups.shift();
     this.sfxPopups.push({
       text,
@@ -1574,7 +1597,7 @@ export class FeastEngine {
       color,
       size,
       t: 0,
-      dur: 0.72,
+      dur,
       rot: (Math.random() - 0.5) * 0.16,
     });
   }
@@ -1607,10 +1630,28 @@ export class FeastEngine {
 
   triggerSpicyPuff() {
     this.spicyFlash = 1.0;
-    this.shakeDur = 0.24;
-    this.shakeTime = 0.24;
-    this.shakeMag = 6.5;
-    this.addSfxPopup("🔥 辣喷火啦!", 234, 358, "#ff7b54", 26, "快长按右下冰可乐!");
+    this.shakeDur = 0.28;
+    this.shakeTime = 0.28;
+    this.shakeMag = 7.2;
+    this.addSfxPopup("🔥 油辣满格啦!!", 252, 344, "#ff8a5b", 26, "快长按右下冰可乐解腻!", 1.45);
+    for (let i = 0; i < 14; i++) {
+      const ang = -Math.PI * 0.85 + Math.random() * Math.PI * 0.7;
+      const spd = 110 + Math.random() * 140;
+      this.particles.push({
+        kind: "goldSpark",
+        x: 252 + (Math.random() - 0.5) * 80,
+        y: 380 + (Math.random() - 0.5) * 30,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 40,
+        gravity: 120,
+        size: 3.5 + Math.random() * 4.5,
+        alpha: 0.95,
+        life: 0.55 + Math.random() * 0.35,
+        maxLife: 0.9,
+        rot: Math.random() * Math.PI,
+        vrot: 6,
+      });
+    }
   }
 
   triggerPackUpReveal() {
@@ -1659,7 +1700,7 @@ export class FeastEngine {
   }
 
   getDishState(idx) {
-    const dish = DISHES[idx];
+    const dish = this.dishes[idx];
     const ds = this.dishStates[idx];
     if (!dish) return null;
     const rem = ds ? ds.remainingRatio : 1;
@@ -1671,6 +1712,7 @@ export class FeastEngine {
       shortTag: dish.shortTag,
       mode: dish.mode,
       soundType: dish.soundType,
+      guideMain: dish.guideMain || null,
       closeupHint: dish.closeupHint,
       finishQuote: dish.finishQuote,
       bites: ds ? ds.bites : 0,
@@ -1683,11 +1725,11 @@ export class FeastEngine {
   }
 
   getAllDishStates() {
-    return DISHES.map((_, idx) => this.getDishState(idx));
+    return this.dishes.map((_, idx) => this.getDishState(idx));
   }
 
   isAllCleared() {
-    return this.dishStates.length === DISHES.length && this.dishStates.every((ds) => ds && ds.cleared);
+    return this.dishStates.length === this.dishes.length && this.dishStates.every((ds) => ds && ds.cleared);
   }
 
   getClearedCount() {
@@ -1864,7 +1906,7 @@ export class FeastEngine {
 
     // 2. Curved golden arc pointer oscillation (only ticks actively in Close-Up!)
     if (this.goldActive && this.cameraMode === "closeup" && this.activeDishIndex >= 0) {
-      const dish = DISHES[this.activeDishIndex];
+      const dish = this.dishes[this.activeDishIndex];
       const gentleMult = dish && (dish.mode === "stretch" || dish.mode === "slurp") ? 0.72 : 1.0;
       const currentSpeed = (GAME_CONFIG.goldBaseSpeed + this.activeDishIndex * GAME_CONFIG.goldSpeedStep) * gentleMult;
       this.prevMovingAngle = this.movingAngle;
@@ -2028,7 +2070,8 @@ export class FeastEngine {
           // Re-render silky seamless ribbon into liveCanvas clipped cleanly to food silhouette!
           pour.liveCtx.clearRect(0, 0, WORK_SIZE, WORK_SIZE);
           this._renderSmoothRibbonLayer(pour.liveCtx, pour, pour.t);
-          const maskCanvas = ds.cfg.mode === "foil_bowl" ? ds.edibleMaskCanvas : ds.dishCanvas;
+          const maskCanvas =
+            ds.cfg.mode === "foil_bowl" || ds.cfg.mode === "bowl_broth" ? ds.edibleMaskCanvas : ds.dishCanvas;
           if (maskCanvas) {
             pour.liveCtx.save();
             pour.liveCtx.globalCompositeOperation = "destination-in";
@@ -2124,7 +2167,7 @@ export class FeastEngine {
       // 4. Close-Up Mode Overlays: Curved Golden Arc Gauge + Squid Slurp Ring + Cheese Pull / Slurp Strands
       if (this.zoomT > 0.35 && this.activeDishIndex >= 0 && !this.victoryReveal && !this.packedUpReveal) {
         const activeDs = this.dishStates[this.activeDishIndex];
-        const activeDish = DISHES[this.activeDishIndex];
+        const activeDish = this.dishes[this.activeDishIndex];
         const closeAlpha = clamp((this.zoomT - 0.35) / 0.45, 0, 1);
 
         if (activeDs && !activeDs.cleared) {
@@ -2271,7 +2314,7 @@ export class FeastEngine {
 
     // Stacked gleaming empty ceramic plates in exact order cleared
     for (let i = 0; i < this.clearedOrder.length; i++) {
-      const dish = DISHES[this.clearedOrder[i]];
+      const dish = this.dishes[this.clearedOrder[i]];
       const py = -i * 10;
       ctx.fillStyle = dish?.plateRim || "#c94c38";
       ctx.beginPath();
@@ -2386,7 +2429,7 @@ export class FeastEngine {
   _drawGoldenTimingGuide(ctx, alphaScale = 1) {
     if (!this.goldActive || this.isHoldingCola || alphaScale <= 0.02) return;
 
-    const dish = DISHES[this.activeDishIndex];
+    const dish = this.dishes[this.activeDishIndex];
     const isSoft = dish && (dish.mode === "stretch" || dish.mode === "slurp");
     const isFever = this.feverTimeLeft > 0;
     const sweet = this.isInGoldSweetSpot();
@@ -2401,7 +2444,7 @@ export class FeastEngine {
     const orbY = ARC_CY + Math.sin(this.movingAngle) * R;
 
     ctx.save();
-    ctx.globalAlpha = alphaScale * (isSoft ? 0.72 : 0.96);
+    ctx.globalAlpha = alphaScale * 0.96;
     ctx.lineCap = "round";
 
     // 1. Lacquer & gold curved channel cleanly right of the food (never obscuring food!)
@@ -2503,16 +2546,16 @@ export class FeastEngine {
     ctx.fill();
     ctx.restore();
 
-    // 5. Brief micro-hint beneath the lower arc tip until first Perfect big bite
-    if (!this.hasPerfectBite && !isSoft) {
-      const hintX = Math.min(478, ARC_CX + Math.cos(maxA) * R + 6);
-      const hintY = ARC_CY + Math.sin(maxA) * R + 24;
+    // 5. Brief micro-hint beneath the lower-left arc tip until first Perfect big bite
+    if (!this.hasPerfectBite) {
+      const hintX = Math.max(68, ARC_CX + Math.cos(minA) * R);
+      const hintY = ARC_CY + Math.sin(minA) * R + 24;
       ctx.font = '800 12.5px "PingFang SC", system-ui, -apple-system, sans-serif';
       ctx.textAlign = "center";
       ctx.fillStyle = sweet ? "#ffffff" : "#ffe066";
       ctx.strokeStyle = "#3a1909";
       ctx.lineWidth = 3.5;
-      const hint = sweet ? "✨ 就现在!" : "✨ 重合=超大口";
+      const hint = sweet ? "✨ 就现在!" : "✨ 重合=大吃一口";
       ctx.strokeText(hint, hintX, hintY);
       ctx.fillText(hint, hintX, hintY);
     }
@@ -2557,7 +2600,7 @@ export class FeastEngine {
 
   _drawCheesePullStrands(ctx) {
     const p = clamp(this.stretchProgress, 0, 1);
-    const dish = DISHES[this.activeDishIndex];
+    const dish = this.dishes[this.activeDishIndex];
     const hx = dish?.closeupLayout.cx ?? 222;
     const hy = dish?.closeupLayout.cy ?? 472;
     const liftY = hy - 32 - p * 165;
@@ -2620,7 +2663,7 @@ export class FeastEngine {
   }
 
   _drawSquidSlurpRing(ctx, alphaScale, ds) {
-    const dish = DISHES[this.activeDishIndex];
+    const dish = this.dishes[this.activeDishIndex];
     const hx = dish?.closeupLayout.cx ?? 220;
     const hy = dish?.closeupLayout.cy ?? 472;
     const pct = clamp(1 - ds.remainingRatio, 0, 1);
@@ -2643,9 +2686,10 @@ export class FeastEngine {
   }
 
   _drawVermicelliSlurp(ctx) {
-    const dish = DISHES[this.activeDishIndex];
-    const hx = dish?.closeupLayout.cx ?? 220;
-    const hy = dish?.closeupLayout.cy ?? 472;
+    const dish = this.dishes[this.activeDishIndex];
+    const isLuosifen = dish?.id === "luosifen";
+    const hx = dish?.closeupLayout.cx ?? 274;
+    const hy = dish?.closeupLayout.cy ?? 444;
 
     ctx.save();
     for (let i = 0; i < 6; i++) {
@@ -2656,20 +2700,45 @@ export class FeastEngine {
       const wave1 = Math.sin(this.time * 24 + i * 1.4) * 22;
       const wave2 = Math.cos(this.time * 21 + i * 1.9) * 18;
 
-      ctx.strokeStyle = "rgba(255, 224, 150, 0.85)";
-      ctx.lineWidth = 5;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(baseX, baseY);
-      ctx.bezierCurveTo(baseX + wave1, baseY + 65, mouthX + wave2, baseY + 135, mouthX, mouthY);
-      ctx.stroke();
+      if (isLuosifen) {
+        // Plump glossy white rice noodles coated with vibrant crimson chili-oil sheen
+        ctx.strokeStyle = "#e63d1e";
+        ctx.lineWidth = 7.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(baseX, baseY);
+        ctx.bezierCurveTo(baseX + wave1, baseY + 65, mouthX + wave2, baseY + 135, mouthX, mouthY);
+        ctx.stroke();
 
-      ctx.strokeStyle = "rgba(255, 252, 235, 0.92)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(baseX - 1, baseY);
-      ctx.bezierCurveTo(baseX + wave1 - 1, baseY + 65, mouthX + wave2 - 1, baseY + 135, mouthX - 1, mouthY);
-      ctx.stroke();
+        ctx.strokeStyle = "#fff5e6";
+        ctx.lineWidth = 4.8;
+        ctx.beginPath();
+        ctx.moveTo(baseX, baseY);
+        ctx.bezierCurveTo(baseX + wave1, baseY + 65, mouthX + wave2, baseY + 135, mouthX, mouthY);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(baseX - 1, baseY);
+        ctx.bezierCurveTo(baseX + wave1 - 1, baseY + 65, mouthX + wave2 - 1, baseY + 135, mouthX - 1, mouthY);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = "rgba(255, 224, 150, 0.85)";
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(baseX, baseY);
+        ctx.bezierCurveTo(baseX + wave1, baseY + 65, mouthX + wave2, baseY + 135, mouthX, mouthY);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255, 252, 235, 0.92)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(baseX - 1, baseY);
+        ctx.bezierCurveTo(baseX + wave1 - 1, baseY + 65, mouthX + wave2 - 1, baseY + 135, mouthX - 1, mouthY);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -2862,7 +2931,7 @@ export class FeastEngine {
 
     const half = tf.drawSize * 0.5;
     const sc = tf.shadowScale;
-    const isClearedNonFoil = ds.cleared && ds.cfg.mode !== "foil_bowl";
+    const isClearedNonFoil = ds.cleared && ds.cfg.mode !== "foil_bowl" && ds.cfg.mode !== "bowl_broth";
 
     ctx.save();
     ctx.globalAlpha = tf.alpha;
@@ -3084,7 +3153,7 @@ export class FeastEngine {
 
   _renderActiveDragStrands(ctx) {
     const d = this._drag;
-    const dish = DISHES[d.dishIndex];
+    const dish = this.dishes[d.dishIndex];
     const cfg = dish.biteCfg;
     const pullDist = Math.hypot(d.curLogX - d.startLogX, d.curLogY - d.startLogY);
     if (pullDist < 6) return;
@@ -3189,7 +3258,7 @@ export class FeastEngine {
 
     if (this.zoomT > 0.35 && this.activeDishIndex >= 0) {
       const ds = this.dishStates[this.activeDishIndex];
-      const dish = DISHES[this.activeDishIndex];
+      const dish = this.dishes[this.activeDishIndex];
       if (ds && !ds.cleared && !dish.isCold && ds.cfg.steamStrength > 0.01) {
         const tf = this._getDishTransform(this.activeDishIndex);
         const vis = clamp((this.zoomT - 0.35) / 0.45, 0, 1);
@@ -3222,8 +3291,8 @@ export class FeastEngine {
 
     if (this.zoomT < 0.65) {
       const tableVis = clamp(1 - this.zoomT * 1.7, 0, 1);
-      for (let di = 0; di < DISHES.length; di++) {
-        const dish = DISHES[di];
+      for (let di = 0; di < this.dishes.length; di++) {
+        const dish = this.dishes[di];
         const ds = this.dishStates[di];
         if (dish.isCold || !ds || ds.cleared) continue;
         const tl = dish.tableLayout;
@@ -3284,13 +3353,14 @@ export class FeastEngine {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    for (let i = 0; i < DISHES.length; i++) {
-      const dish = DISHES[i];
+    for (let i = 0; i < this.dishes.length; i++) {
+      const dish = this.dishes[i];
       const ds = this.dishStates[i];
       const tl = dish.tableLayout;
       const cleared = Boolean(ds?.cleared);
       const started = Boolean(ds && ds.bites > 0 && !cleared);
-      const label = cleared ? "✓ 已光盘" : dish.shortName;
+      const isSpecial = Boolean(dish.isOrderedSpecial && !cleared);
+      const label = cleared ? "✓ 已光盘" : isSpecial ? `★ ${dish.shortName}` : dish.shortName;
 
       ctx.font = '600 11.5px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif';
       const tw = ctx.measureText(label).width;
@@ -3316,8 +3386,12 @@ export class FeastEngine {
       this._roundRect(ctx, x0, y0, pillW, pillH, r);
       ctx.fill();
 
-      ctx.strokeStyle = cleared ? "rgba(186, 218, 178, 0.30)" : "rgba(255, 234, 202, 0.30)";
-      ctx.lineWidth = 0.85;
+      ctx.strokeStyle = cleared
+        ? "rgba(186, 218, 178, 0.30)"
+        : isSpecial
+        ? "rgba(255, 224, 128, 0.62)"
+        : "rgba(255, 234, 202, 0.30)";
+      ctx.lineWidth = isSpecial ? 1.15 : 0.85;
       this._roundRect(ctx, x0 + 0.4, y0 + 0.4, pillW - 0.8, pillH - 0.8, r);
       ctx.stroke();
 

@@ -6,12 +6,16 @@
 //   - jq's curved golden arc precision big-bite timing, dish-linked ASMR audio, iced cola foreground pour & FEVER
 
 import {
+  ALL_DISHES,
   DISHES,
+  ORDERABLE_DISHES,
   SAUCES,
   SAUCE_COMBOS,
   GAME_CONFIG,
   RESULT_TITLES,
+  EATING_IQ_RANKS,
   NEXT_EPISODES,
+  assignTableSlots,
 } from "../data/gameData.js";
 import { audio } from "./audio.js";
 import { FeastEngine } from "./engine.js";
@@ -37,6 +41,8 @@ const closeupTitleEl = $("#closeup-title");
 const closeupTagEl = $("#closeup-tag");
 const feverBannerEl = $("#fever-banner");
 const feverTimerEl = $("#fever-timer");
+const heatBannerEl = $("#heat-banner");
+const heatBannerTextEl = $("#heat-banner-text");
 
 // Borderless editorial captions
 const captionTableEl = $("#caption-table");
@@ -54,6 +60,8 @@ const sauceStatusEl = $("#sauce-status");
 const colaBtnEl = $("#cola-btn");
 const colaRingEl = $("#cola-ring");
 const colaTagEl = $("#cola-tag");
+const colaCalloutEl = $("#cola-callout");
+const colaCalloutTextEl = $("#cola-callout-text");
 
 // Hand-crafted food-illustration inline SVGs for the 5 curated seasonings (crisp at all DPIs!)
 const SAUCE_SVGS = {
@@ -125,31 +133,63 @@ const SAUCE_SVGS = {
   </svg>`,
 };
 
-// Compact sound toggle toolbar
+// Compact ordering & sound toggle toolbar
+const orderBtnEl = $("#btn-order");
 const soundBtnEl = $("#btn-sound");
 
 // Native dialogs
 const timeoutDialog = $("#timeout-dialog");
 const resultDialog = $("#result-dialog");
+const orderDialog = $("#order-dialog");
+const orderSummaryEl = $("#order-summary");
+const orderSpecialListEl = $("#order-special-list");
+const orderBaseListEl = $("#order-base-list");
+const resetMenuBtnEl = $("#btn-reset-menu");
+const resReplayBtnEl = $("#res-replay-btn");
 
 const engine = new FeastEngine(canvas);
 
 const MODE_GUIDE_MAIN = {
-  bite: "金点重合 · 超大口开炫",
+  bite: "金点重合 · 大吃一口开炫",
   skewer: "金点重合 · 大口撸串飞签",
   stretch: "长按拉丝 · 金区松手暴击",
   slurp: "长按屏幕 · 疯狂吸溜粉丝",
   crystal: "高频狂点 · 玻璃脆冲刺！",
 };
 
+const VALID_DISH_IDS = new Set(ALL_DISHES.map((d) => d.id));
+const DEFAULT_DISH_IDS = DISHES.map((d) => d.id);
+const SPECIAL_DISH_IDS = new Set(ORDERABLE_DISHES.map((d) => d.id));
+
+function sanitizeDishIds(ids) {
+  if (!Array.isArray(ids)) return [...DEFAULT_DISH_IDS];
+  const filtered = [...new Set(ids.filter((id) => VALID_DISH_IDS.has(id)))].slice(0, 6);
+  return filtered.length > 0 ? filtered : [...DEFAULT_DISH_IDS];
+}
+
 function loadSave() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        roundsPlayed: parsed.roundsPlayed || 0,
+        bestScore: parsed.bestScore || 0,
+        bestEatIQ: parsed.bestEatIQ || 0,
+        votedId: parsed.votedId || null,
+        selectedDishIds: sanitizeDishIds(parsed.selectedDishIds),
+      };
+    }
   } catch {
     // Ignore storage issues
   }
-  return { roundsPlayed: 0, bestScore: 0, votedId: null };
+  return {
+    roundsPlayed: 0,
+    bestScore: 0,
+    bestEatIQ: 0,
+    votedId: null,
+    selectedDishIds: [...DEFAULT_DISH_IDS],
+  };
 }
 
 function writeSave(data) {
@@ -160,20 +200,31 @@ function writeSave(data) {
   }
 }
 
+function buildSessionDishes(ids = save.selectedDishIds) {
+  const ordered = sanitizeDishIds(ids)
+    .map((id) => ALL_DISHES.find((d) => d.id === id))
+    .filter(Boolean);
+  return assignTableSlots(ordered);
+}
+
 let save = loadSave();
+let sessionDishes = buildSessionDishes();
+let draftDishIds = [...save.selectedDishIds];
+let orderNoticeText = "";
 let state = createInitialState();
 let rafId = null;
 let lastFrameTime = 0;
 let isPausedByVisibility = false;
 let pendingModalTimer = null;
 let pendingArmedSauceTimer = null;
+let pendingAutoReturnTimer = null;
 const sauceButtons = new Map();
 
 function createInitialState() {
   return {
     phase: "ready", // "ready" | "playing" | "timeout_prompt" | "ended"
     elapsed: 0,
-    timeLeft: GAME_CONFIG.durationSeconds ?? 60,
+    timeLeft: GAME_CONFIG.durationSeconds ?? 35,
     overtimeUsed: false,
     score: 0,
     combo: 0,
@@ -182,6 +233,10 @@ function createInitialState() {
     feverLeft: 0,
     feverCount: 0,
     spicyLockLeft: 0,
+    spicyAlertLeft: 0,
+    spicyHoldFullLeft: 0,
+    lastSpicyNudgeMs: 0,
+    colaTapHintLeft: 0,
     colaCharges: GAME_CONFIG.colaCharges ?? 3,
     // Curated seasoning state
     armedSauceId: null, // Selected while in Table View -> auto-pours when entering a dish!
@@ -195,8 +250,7 @@ function createInitialState() {
     holdPointerId: null,
     stretchProg: 0,
     lastStretchTick: 0,
-    stretchGoldBoost: false,
-    slurpGoldBoost: false,
+    stretchBigBitOnDown: false,
     slurpAccumSec: 0,
     // Iced cola hold state
     holdingCola: false,
@@ -219,6 +273,13 @@ function clearPendingArmedSauceTimer() {
   if (pendingArmedSauceTimer !== null) {
     clearTimeout(pendingArmedSauceTimer);
     pendingArmedSauceTimer = null;
+  }
+}
+
+function clearPendingAutoReturnTimer() {
+  if (pendingAutoReturnTimer !== null) {
+    clearTimeout(pendingAutoReturnTimer);
+    pendingAutoReturnTimer = null;
   }
 }
 
@@ -311,17 +372,19 @@ function syncUi() {
 
   // 1. Shared top status capsule
   scoreEl.textContent = Math.floor(state.score).toLocaleString("zh-CN");
-  plateCountEl.textContent = `${engine.clearedCount}/${DISHES.length}`;
+  plateCountEl.textContent = `${engine.clearedCount}/${sessionDishes.length}`;
   timerEl.textContent = `${Math.ceil(state.timeLeft)}s`;
   timerEl.classList.toggle("urgent", state.timeLeft <= 10 && state.phase === "playing" && !state.clearedOverlay);
 
   const isFever = state.feverLeft > 0;
+  const isHeatFull = !isFever && (state.heat >= 95 || state.spicyAlertLeft > 0);
   const heatRatio = Math.max(0, Math.min(1, state.heat / 100));
   heatFillEl.style.setProperty("--heat", String(isFever ? 1 : heatRatio));
-  heatFillEl.classList.toggle("hot", !isFever && state.heat >= (GAME_CONFIG.superFeverThreshold ?? 72));
+  heatFillEl.classList.toggle("hot", !isFever && (isHeatFull || state.heat >= (GAME_CONFIG.superFeverThreshold ?? 72)));
   heatFillEl.classList.toggle("cool", isFever);
-  heatLabelEl.textContent = isFever ? "冰爽" : "油辣";
+  heatLabelEl.textContent = isFever ? "冰爽" : isHeatFull ? "满辣!" : "油辣";
   heatLabelEl.classList.toggle("is-cool", isFever);
+  heatLabelEl.classList.toggle("is-hot", !isFever && (isHeatFull || state.heat >= (GAME_CONFIG.superFeverThreshold ?? 72)));
 
   // 2. Close-Up Back Pill (`← 换一道菜`)
   const showBack = inCloseup && state.phase !== "ended";
@@ -345,10 +408,27 @@ function syncUi() {
   }
   setToggleVisibility(closeupHeaderEl, isUntouchedCloseup);
 
-  // 4. Slim Icy FEVER Top Badge
+  // 4. Slim Icy FEVER Top Badge & Heat / Overheat Alert Pill
   setToggleVisibility(feverBannerEl, isFever);
   if (isFever) {
     feverTimerEl.textContent = `${state.feverLeft.toFixed(1)}s`;
+  }
+
+  const hasCola = state.colaCharges > 0;
+  const superThreshold = GAME_CONFIG.superFeverThreshold ?? 72;
+  const showHeatBanner =
+    !isFever &&
+    !isUntouchedCloseup &&
+    state.phase !== "ended" &&
+    (isHeatFull || (state.heat >= superThreshold && hasCola));
+  if (heatBannerEl && heatBannerTextEl) {
+    heatBannerEl.classList.toggle("is-full", isHeatFull);
+    heatBannerTextEl.textContent = isHeatFull
+      ? hasCola
+        ? "🔥 油辣满格啦！快长按右下冰可乐解腻"
+        : "🔥 油辣满格啦！吃冰糖山楂或老麻酱缓辣"
+      : "🌶️ 油辣预警 · 可长按冰可乐解腻暴走！";
+    setToggleVisibility(heatBannerEl, showHeatBanner);
   }
 
   // 5. Borderless Editorial Captions
@@ -362,7 +442,7 @@ function syncUi() {
   captionTableEl.textContent = "轻点菜品开吃 · 下方调味随便撒";
 
   if (dishState) {
-    guideMainEl.textContent = MODE_GUIDE_MAIN[dishState.mode] || "点哪里，啃哪里";
+    guideMainEl.textContent = dishState.guideMain || MODE_GUIDE_MAIN[dishState.mode] || "点哪里，啃哪里";
     guideSubEl.textContent = dishState.closeupHint || "酥皮掉渣 · 满口留香";
   }
   setToggleVisibility(captionGuideEl, isUntouchedCloseup);
@@ -371,25 +451,53 @@ function syncUi() {
   if (state.clearedOverlay) {
     clearMainEl.textContent = `咬了 ${state.clearedOverlay.bites} 口，光盘了`;
     clearSubEl.textContent = state.clearedOverlay.quote || "酥香满口 · 粒米不剩";
-    clearHintEl.textContent = state.clearedOverlay.allCleared ? "全桌五道光盘达成 ✨" : "点一下，换下一道";
+    clearHintEl.textContent = state.clearedOverlay.allCleared
+      ? `全桌${sessionDishes.length}道光盘达成 ✨`
+      : "光盘 +1 · 返回餐桌";
   }
   setToggleVisibility(captionClearEl, showClearedFinale);
 
-  // 6. Refined Bottom-Right Iced Cola Button
-  const minHeatUrge = GAME_CONFIG.feverTriggerMinHeat ?? 45;
-  const superThreshold = GAME_CONFIG.superFeverThreshold ?? 72;
-  const hasCola = state.colaCharges > 0;
+  // 6. Refined Bottom-Right Iced Cola Button & Floating Drink Callout
+  const minHeatUrge = GAME_CONFIG.feverTriggerMinHeat ?? 35;
   const urgeCola = hasCola && !isFever && state.heat >= minHeatUrge && state.phase !== "ended";
   const superUrge = hasCola && !isFever && state.heat >= superThreshold && state.phase !== "ended";
 
-  colaBtnEl.classList.toggle("urge", urgeCola);
-  colaBtnEl.classList.toggle("super-urge", superUrge);
+  colaBtnEl.classList.toggle("urge", urgeCola || isHeatFull);
+  colaBtnEl.classList.toggle("super-urge", superUrge || isHeatFull);
   colaBtnEl.disabled = !hasCola || state.phase === "ended";
   colaTagEl.textContent = !hasCola
     ? "已喝光"
+    : isHeatFull
+    ? "快长按解辣!"
     : superUrge
     ? "长按暴走!"
+    : urgeCola
+    ? "可长按解腻"
     : `长按解腻×${state.colaCharges}`;
+
+  if (colaCalloutEl && colaCalloutTextEl) {
+    const canShowCallout = hasCola && !isFever && !state.holdingCola && state.phase !== "ended";
+    const showTapHint = canShowCallout && state.colaTapHintLeft > 0;
+    const showCritical = canShowCallout && !showTapHint && isHeatFull;
+    const showUrgent = canShowCallout && !showTapHint && !showCritical && state.heat >= superThreshold;
+    const showMild = canShowCallout && !showTapHint && !showCritical && !showUrgent && state.heat >= minHeatUrge;
+    const visible = showTapHint || showCritical || showUrgent || showMild;
+
+    colaCalloutEl.classList.toggle("is-urgent", showTapHint || showUrgent);
+    colaCalloutEl.classList.toggle("is-critical", showCritical);
+    if (showTapHint) {
+      colaCalloutTextEl.textContent = "🧊 按住半秒一口闷！";
+    } else if (showCritical) {
+      colaCalloutTextEl.textContent = "🔥 油辣满了！长按喝可乐";
+    } else if (showUrgent) {
+      colaCalloutTextEl.textContent = "❄️ 可喝可乐触发暴走！";
+    } else if (showMild) {
+      colaCalloutTextEl.textContent = "🧊 可喝冰可乐解腻";
+    }
+    setToggleVisibility(colaCalloutEl, visible);
+  }
+
+  updateOrderButton();
 
   // 7. Bottom Curated Seasoning Toolbar States (aria-pressed + per-dish applied pips)
   const appliedSet = new Set(dishState?.appliedSauces || []);
@@ -406,6 +514,7 @@ function syncUi() {
 function startSession() {
   clearPendingModalTimer();
   clearPendingArmedSauceTimer();
+  clearPendingAutoReturnTimer();
   audio.stopSlurp();
   state = createInitialState();
   engine.resetVisuals();
@@ -433,7 +542,7 @@ function applySauceOnActiveDish(sauce) {
   if (state.phase === "ended" || state.phase === "timeout_prompt" || state.clearedOverlay) return false;
 
   const dishIndex = engine.activeDishIndex;
-  const dish = DISHES[dishIndex];
+  const dish = sessionDishes[dishIndex];
   const res = engine.applySauceToDish(dishIndex, sauce);
   if (!res) return false;
 
@@ -525,28 +634,56 @@ function addHeat(delta) {
   engine.heat = state.heat;
 
   if (state.heat >= 100 && state.spicyLockLeft <= 0) {
+    state.heat = 100;
     state.spicyLockLeft = 0.75;
-    state.heat = 82;
-    engine.heat = state.heat;
+    state.spicyHoldFullLeft = 0.75;
+    state.spicyAlertLeft = 2.6;
+    engine.heat = 100;
     audio.playSpicyPuff();
     engine.triggerSpicyPuff();
   }
 }
 
-function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, autoTarget = false, skipAudio = false } = {}) {
+function nudgeOverheatPrompt() {
+  state.spicyAlertLeft = Math.max(state.spicyAlertLeft, 2.0);
+  const now = performance.now();
+  if (now - state.lastSpicyNudgeMs >= 480) {
+    state.lastSpicyNudgeMs = now;
+    engine.addSfxPopup(
+      "🥵 油辣爆表!",
+      252,
+      366,
+      "#ff8a5b",
+      24,
+      state.colaCharges > 0 ? "快长按右下冰可乐!" : "吃冰糖山楂/麻酱缓辣!",
+      1.1
+    );
+  }
+  syncUi();
+}
+
+function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, autoTarget = false, skipAudio = false, forcePerfect = null } = {}) {
   if (state.phase !== "playing" && state.phase !== "ready") return null;
-  if (state.spicyLockLeft > 0) return null;
+  if (state.spicyLockLeft > 0) {
+    nudgeOverheatPrompt();
+    return null;
+  }
   if (engine.cameraMode !== "closeup" || engine.activeDishIndex < 0) return null;
 
   ensureStartedOnFirstInput();
   const dishIndex = engine.activeDishIndex;
-  const dish = DISHES[dishIndex];
+  const dish = sessionDishes[dishIndex];
   const ds = engine.getDishState(dishIndex);
   if (!dish || !ds || ds.cleared) return null;
 
   const isFever = state.feverLeft > 0;
   const inGrace = state.elapsed < (GAME_CONFIG.gracePeriodSeconds ?? 8);
-  const isPerfect = dish.mode === "stretch" || dish.mode === "slurp" ? false : engine.isInGoldSweetSpot();
+  const isPerfect =
+    forcePerfect !== null
+      ? Boolean(forcePerfect)
+      : dish.mode === "stretch" || dish.mode === "slurp"
+      ? false
+      : engine.isInGoldSweetSpot();
 
   state.combo += 1;
   state.maxCombo = Math.max(state.maxCombo, state.combo);
@@ -557,16 +694,16 @@ function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, a
   const sauceMult = ds.appliedSauces && ds.appliedSauces.length > 0 ? Math.max(1, state.activeSauceMult) : 1;
   const totalGain = Math.round(dish.baseScore * heatBonus * perfectMult * feverMult * sauceMult * bonusMult);
 
-  const scaleMult = isFever ? 1.48 : isPerfect ? 1.46 : bonusMult >= 1.8 ? 1.46 : bonusMult > 1.1 ? 1.16 : 0.94;
+  const scaleMult = isFever ? 1.62 : isPerfect ? 1.62 : bonusMult >= 1.8 ? 1.56 : bonusMult > 1.1 ? 1.16 : 0.94;
 
   const sfxWord =
     customWord ||
     (isFever
-      ? "冰爽超大口!!"
+      ? "冰爽大吃一口!!"
       : isPerfect
       ? dish.mode === "crystal"
         ? "一口两颗!!"
-        : "超大口!!"
+        : "大吃一口!!"
       : dish.sfxWords[ds.bites % dish.sfxWords.length]);
 
   const biteRes = autoTarget
@@ -585,8 +722,8 @@ function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, a
       audio.playSkewerStrip(state.combo, isPerfect, isFever);
       if (biteRes.skewerExposed) setTimeout(() => audio.playSkewerClink(), 130);
     } else if (dish.soundType === "slurp") {
-      // Continuous slurp audio already running while holding; play light wet crunch on tap fallback
-      if (!state.holdingDish) audio.playCrunch(state.combo, isPerfect, isFever);
+      // Opening golden-arc big bite gets crisp juicy crunch punch; tap fallback also crunches lightly
+      if (isPerfect || !state.holdingDish) audio.playCrunch(state.combo, isPerfect, isFever);
     } else {
       audio.playCrunch(state.combo, isPerfect, isFever);
     }
@@ -630,13 +767,27 @@ function handleSingleDishCleared(biteRes) {
   state.clearedOverlay = {
     dishIndex: biteRes.dishIndex,
     bites: biteRes.bitesOnDish ?? dishState?.bites ?? 1,
-    quote: dishState?.finishQuote || DISHES[biteRes.dishIndex]?.finishQuote || "酥香满口 · 光盘达成",
+    quote: dishState?.finishQuote || sessionDishes[biteRes.dishIndex]?.finishQuote || "酥香满口 · 光盘达成",
     allCleared: false,
     shownAt: performance.now(),
   };
+
+  clearPendingAutoReturnTimer();
+  pendingAutoReturnTimer = setTimeout(() => {
+    pendingAutoReturnTimer = null;
+    if (
+      state.phase === "playing" &&
+      state.clearedOverlay &&
+      !state.clearedOverlay.allCleared &&
+      engine.cameraMode === "closeup"
+    ) {
+      returnFromCloseup();
+    }
+  }, 900);
 }
 
 function handleAllCleared(biteRes) {
+  clearPendingAutoReturnTimer();
   audio.stopSlurp();
   const dishState = engine.getDishState(biteRes.dishIndex);
   state.phase = "ended";
@@ -665,7 +816,7 @@ function handleAllCleared(biteRes) {
   state.clearedOverlay = {
     dishIndex: biteRes.dishIndex,
     bites: biteRes.bitesOnDish ?? dishState?.bites ?? 1,
-    quote: dishState?.finishQuote || DISHES[biteRes.dishIndex]?.finishQuote || "满桌硬菜 · 全部光盘",
+    quote: dishState?.finishQuote || sessionDishes[biteRes.dishIndex]?.finishQuote || "满桌硬菜 · 全部光盘",
     allCleared: true,
     shownAt: performance.now(),
   };
@@ -687,6 +838,7 @@ function returnFromCloseup() {
   if (state.phase === "ended" || state.phase === "timeout_prompt") return;
 
   clearPendingArmedSauceTimer();
+  clearPendingAutoReturnTimer();
   audio.stopSlurp();
   state.clearedOverlay = null;
   state.activeSauceId = null;
@@ -701,6 +853,103 @@ function returnFromCloseup() {
   audio.playCameraZoom(false);
   engine.returnToTable();
   syncUi();
+}
+
+function enterDishCloseup(dishIndex) {
+  const entered = engine.enterCloseup(dishIndex, { allowCleared: false });
+  if (!entered) return false;
+
+  audio.playCameraZoom(true);
+  const dsEntered = engine.getDishState(dishIndex);
+  if (dsEntered?.appliedSauces?.length > 0) {
+    const lastId = dsEntered.appliedSauces[dsEntered.appliedSauces.length - 1];
+    const maxMult = dsEntered.appliedSauces.reduce((acc, id) => {
+      const s = SAUCES.find((item) => item.id === id);
+      return Math.max(acc, s?.scoreMult || 1);
+    }, 1);
+    state.activeSauceId = lastId;
+    state.activeSauceMult = maxMult;
+  } else {
+    state.activeSauceId = null;
+    state.activeSauceMult = 1;
+  }
+
+  if (state.armedSauceId) {
+    const armedSauce = SAUCES.find((s) => s.id === state.armedSauceId);
+    state.armedSauceId = null;
+    clearPendingArmedSauceTimer();
+    if (armedSauce) {
+      pendingArmedSauceTimer = setTimeout(() => {
+        pendingArmedSauceTimer = null;
+        if (engine.cameraMode === "closeup" && engine.activeDishIndex === dishIndex && !state.clearedOverlay) {
+          audio.playSauceSplash(armedSauce.id);
+          applySauceOnActiveDish(armedSauce);
+        }
+      }, 240);
+    }
+  }
+  syncUi();
+  return true;
+}
+
+function updateOrderButton() {
+  if (!orderBtnEl) return;
+  const specialCount = save.selectedDishIds.filter((id) => SPECIAL_DISH_IDS.has(id)).length;
+  orderBtnEl.textContent = specialCount > 0 ? `📋 已加菜×${specialCount}` : "📋 点菜";
+  orderBtnEl.classList.toggle("active", specialCount > 0);
+}
+
+function renderOrderDialog() {
+  if (!orderSpecialListEl || !orderBaseListEl || !orderSummaryEl) return;
+  const specialCount = draftDishIds.filter((id) => SPECIAL_DISH_IDS.has(id)).length;
+  orderSummaryEl.textContent =
+    orderNoticeText || `已选 ${draftDishIds.length}/6 道 · 含 ${specialCount} 道招牌加菜`;
+
+  const renderGroup = (container, list, isSpecial) => {
+    container.innerHTML = "";
+    list.forEach((dish) => {
+      const selected = draftDishIds.includes(dish.id);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `order-card${selected ? " is-selected" : ""}${isSpecial ? " is-special" : ""}`;
+      card.setAttribute("aria-pressed", String(selected));
+      card.innerHTML = `
+        <span class="order-card-badge">${selected ? "✓" : "+"}</span>
+        <span class="order-card-icon" aria-hidden="true">${dish.icon || "🍽️"}</span>
+        <span class="order-card-name">${dish.shortName}</span>
+        <span class="order-card-tag">${dish.playTag || dish.shortTag || ""}</span>
+      `;
+      card.addEventListener("click", () => {
+        audio.playSoftClick();
+        orderNoticeText = "";
+        const idx = draftDishIds.indexOf(dish.id);
+        if (idx >= 0) {
+          if (draftDishIds.length <= 1) {
+            orderNoticeText = "至少保留 1 道菜在桌上喔～";
+          } else {
+            draftDishIds.splice(idx, 1);
+          }
+        } else if (draftDishIds.length >= 6) {
+          orderNoticeText = "最多同桌摆 6 道菜，先取消一道再换～";
+        } else {
+          draftDishIds.push(dish.id);
+        }
+        renderOrderDialog();
+      });
+      container.appendChild(card);
+    });
+  };
+
+  renderGroup(orderSpecialListEl, ORDERABLE_DISHES, true);
+  renderGroup(orderBaseListEl, DISHES, false);
+}
+
+function applySelectedMenu(newIds) {
+  save.selectedDishIds = sanitizeDishIds(newIds);
+  writeSave(save);
+  sessionDishes = buildSessionDishes(save.selectedDishIds);
+  engine.setDishes(sessionDishes);
+  updateOrderButton();
 }
 
 // === Iced Cola Hold-to-FEVER ===
@@ -747,52 +996,26 @@ canvas.addEventListener("pointerdown", (e) => {
 
   ensureStartedOnFirstInput();
 
-  // Single-dish clean-plate finale -> tap anywhere to glide back to Table Overview!
+  // Single-dish clean-plate finale -> auto-returns to Table Overview; tap skips early!
   if (state.clearedOverlay) {
-    if (performance.now() - state.clearedOverlay.shownAt >= 260) {
+    if (performance.now() - state.clearedOverlay.shownAt >= 180) {
       returnFromCloseup();
     }
     return;
   }
 
-  // Table Overview: tap any uneaten dish to push-in to Macro Close-Up!
+  // Table Overview: tap any uneaten dish to zoom in; after clearing >=1 dish,
+  // missing a dish automatically serves a random remaining dish!
   if (engine.cameraMode === "table") {
     const hit = engine.hitTestTableDish(e.clientX, e.clientY);
     if (hit && !hit.cleared) {
-      const entered = engine.enterCloseup(hit.index, { allowCleared: false });
-      if (entered) {
-        audio.playCameraZoom(true);
-        const dsEntered = engine.getDishState(hit.index);
-        // Restore highest multiplier if this dish already had seasonings applied earlier
-        if (dsEntered?.appliedSauces?.length > 0) {
-          const lastId = dsEntered.appliedSauces[dsEntered.appliedSauces.length - 1];
-          const maxMult = dsEntered.appliedSauces.reduce((acc, id) => {
-            const s = SAUCES.find((item) => item.id === id);
-            return Math.max(acc, s?.scoreMult || 1);
-          }, 1);
-          state.activeSauceId = lastId;
-          state.activeSauceMult = maxMult;
-        } else {
-          state.activeSauceId = null;
-          state.activeSauceMult = 1;
-        }
-
-        // If user armed a seasoning while on Table View, auto-shower it right as Close-Up lands!
-        if (state.armedSauceId) {
-          const armedSauce = SAUCES.find((s) => s.id === state.armedSauceId);
-          state.armedSauceId = null;
-          clearPendingArmedSauceTimer();
-          if (armedSauce) {
-            pendingArmedSauceTimer = setTimeout(() => {
-              pendingArmedSauceTimer = null;
-              if (engine.cameraMode === "closeup" && engine.activeDishIndex === hit.index && !state.clearedOverlay) {
-                audio.playSauceSplash(armedSauce.id);
-                applySauceOnActiveDish(armedSauce);
-              }
-            }, 240);
-          }
-        }
-        syncUi();
+      enterDishCloseup(hit.index);
+    } else if (engine.clearedCount > 0) {
+      const uneaten = engine.getAllDishStates().filter((d) => !d.cleared);
+      if (uneaten.length > 0) {
+        const pick = uneaten[Math.floor(Math.random() * uneaten.length)];
+        enterDishCloseup(pick.index);
+        engine.addSfxPopup(`🎲 随机上菜 · ${pick.shortName}`, 270, 290, "#ffe066", 20);
       }
     }
     return;
@@ -800,43 +1023,47 @@ canvas.addEventListener("pointerdown", (e) => {
 
   // Close-Up View: dispatch by dish's dedicated jq gesture mode!
   if (engine.cameraMode === "closeup") {
-    if (state.spicyLockLeft > 0) return;
-    const dish = DISHES[engine.activeDishIndex];
+    if (state.spicyLockLeft > 0) {
+      nudgeOverheatPrompt();
+      return;
+    }
+    const dish = sessionDishes[engine.activeDishIndex];
     if (!dish) return;
 
     // Mode: Cold Noodle Hold-to-Stretch Golden Cheese!
     if (dish.mode === "stretch") {
-      state.holdingDish = true;
-      state.holdPointerId = e.pointerId;
-      state.stretchProg = 0;
-      state.lastStretchTick = 0;
-      state.stretchGoldBoost = engine.isInGoldSweetSpot();
-      engine.isHoldingStretch = true;
-      engine.stretchProgress = 0;
-      if (state.stretchGoldBoost) {
-        engine.triggerCoincidenceFlash();
-        engine.repositionTargetAngle(engine.activeDishIndex);
-        engine.addSfxPopup("✨ 卡点加速!", 222, 336, "#ffe066", 24);
+      const hitGold = engine.isInGoldSweetSpot();
+      state.stretchBigBitOnDown = hitGold;
+      if (hitGold) {
+        executeDishBite(e.clientX, e.clientY, { forcePerfect: true, customWord: "大吃一口!!" });
+      }
+      if (!state.clearedOverlay && !engine.getDishState(engine.activeDishIndex)?.cleared) {
+        state.holdingDish = true;
+        state.holdPointerId = e.pointerId;
+        state.stretchProg = 0;
+        state.lastStretchTick = 0;
+        engine.isHoldingStretch = true;
+        engine.stretchProgress = 0;
       }
       syncUi();
       return;
     }
 
-    // Mode: Garlic Squid Continuous Hold-to-Slurp!
+    // Mode: Garlic Squid & Luosifen Continuous Hold-to-Slurp!
     if (dish.mode === "slurp") {
-      state.holdingDish = true;
-      state.holdPointerId = e.pointerId;
-      state.slurpGoldBoost = engine.isInGoldSweetSpot();
-      state.slurpAccumSec = 0;
-      engine.isHoldingSlurp = true;
-      if (state.slurpGoldBoost) {
-        engine.triggerCoincidenceFlash();
-        engine.repositionTargetAngle(engine.activeDishIndex);
-        engine.addSfxPopup("✨ 卡点加速!", 220, 336, "#ffe066", 24);
+      const hitGold = engine.isInGoldSweetSpot();
+      executeDishBite(e.clientX, e.clientY, {
+        forcePerfect: hitGold,
+        skipAudio: !hitGold,
+        customWord: hitGold ? "大吃一口!!" : null,
+      });
+      if (!state.clearedOverlay && !engine.getDishState(engine.activeDishIndex)?.cleared) {
+        state.holdingDish = true;
+        state.holdPointerId = e.pointerId;
+        state.slurpAccumSec = 0;
+        engine.isHoldingSlurp = true;
+        audio.startSlurp();
       }
-      audio.startSlurp();
-      // Immediate first slurp bite so quick taps also feel super responsive!
-      executeDishBite(e.clientX, e.clientY, { bonusMult: state.slurpGoldBoost ? 1.25 : 1.0, skipAudio: true });
       syncUi();
       return;
     }
@@ -862,22 +1089,26 @@ function releaseDishHold(e) {
   state.holdingDish = false;
   state.holdPointerId = null;
 
-  const dish = DISHES[engine.activeDishIndex];
+  const dish = sessionDishes[engine.activeDishIndex];
   if (dish?.mode === "stretch") {
     const p = state.stretchProg;
+    const hadBigBiteOnDown = state.stretchBigBitOnDown;
+    state.stretchBigBitOnDown = false;
     engine.isHoldingStretch = false;
     engine.stretchProgress = 0;
     state.stretchProg = 0;
 
     if (engine.cameraMode === "closeup" && !state.clearedOverlay && state.phase === "playing") {
-      const isGold = p >= 0.58 && p <= 0.92;
-      audio.playCheeseSnap(isGold);
-      executeDishBite(0, 0, {
-        autoTarget: true,
-        skipAudio: true,
-        bonusMult: isGold ? 2.0 : p > 0.25 ? 1.25 : 1.0,
-        customWord: isGold ? "拉丝暴击!! ×2" : p > 0.25 ? "浓郁拉丝!" : "咬一口!",
-      });
+      if (!(hadBigBiteOnDown && p < 0.22)) {
+        const isGold = p >= 0.58 && p <= 0.92;
+        audio.playCheeseSnap(isGold);
+        executeDishBite(0, 0, {
+          autoTarget: true,
+          skipAudio: true,
+          bonusMult: isGold ? 2.0 : p > 0.25 ? 1.25 : 1.0,
+          customWord: isGold ? "拉丝暴击!! ×2" : p > 0.25 ? "浓郁拉丝!" : "咬一口!",
+        });
+      }
     }
   } else if (dish?.mode === "slurp") {
     engine.isHoldingSlurp = false;
@@ -929,6 +1160,13 @@ function releaseColaHold(e) {
   if (!state.holdingCola) return;
   if (e && state.colaPointerId !== null && e.pointerId !== state.colaPointerId) return;
 
+  const holdTarget = GAME_CONFIG.colaHoldSeconds ?? 0.56;
+  const releasedEarly =
+    state.colaHoldSec > 0 && state.colaHoldSec < holdTarget && state.colaCharges > 0 && state.phase === "playing";
+  if (releasedEarly) {
+    state.colaTapHintLeft = 1.6;
+  }
+
   state.holdingCola = false;
   state.colaPointerId = null;
   state.colaHoldSec = 0;
@@ -937,6 +1175,7 @@ function releaseColaHold(e) {
   engine.isHoldingCola = false;
   engine.colaDrinkProgress = 0;
   colaRingEl.style.setProperty("--p", "0");
+  syncUi();
 }
 
 window.addEventListener("pointerup", releaseColaHold);
@@ -944,6 +1183,7 @@ window.addEventListener("pointercancel", releaseColaHold);
 
 // === Native Modal Dialog 1: Zero-Waste Timeout Pack / Overtime ===
 function openTimeoutModal() {
+  clearPendingAutoReturnTimer();
   audio.stopSlurp();
   state.phase = "timeout_prompt";
   state.holdingDish = false;
@@ -959,7 +1199,7 @@ function openTimeoutModal() {
   colaRingEl.style.setProperty("--p", "0");
   colaBtnEl.classList.remove("is-holding");
 
-  const remaining = Math.max(1, DISHES.length - engine.clearedCount);
+  const remaining = Math.max(1, sessionDishes.length - engine.clearedCount);
   const overtimeSec = GAME_CONFIG.overtimeSeconds ?? 15;
   $("#timeout-summary").textContent = `还差最后 ${remaining} 道菜就能全桌光盘啦！`;
   const overtimeBtn = $("#btn-overtime");
@@ -1000,60 +1240,119 @@ timeoutDialog.addEventListener("close", () => {
   }
 });
 
-// === Native Modal Dialog 2: Settlement Card & Next-Episode Voting ===
+// === Native Modal Dialog 2: Settlement Card & Real Next-Round Ordering ===
+function updateReplayButtonLabel() {
+  if (!resReplayBtnEl) return;
+  const specialCount = save.selectedDishIds.filter((id) => SPECIAL_DISH_IDS.has(id)).length;
+  resReplayBtnEl.textContent =
+    specialCount > 0 ? `🔥 带已点 ${specialCount} 道加菜再来一桌` : "🔥 再来一桌";
+}
+
 function renderTeaserGrid() {
   const teaserGrid = $("#teaser-grid");
   teaserGrid.innerHTML = "";
   NEXT_EPISODES.forEach((ep) => {
-    const voted = save.votedId === ep.id;
+    const ordered = save.selectedDishIds.includes(ep.id);
     const card = document.createElement("button");
     card.type = "button";
-    card.className = `teaser-card ${voted ? "voted" : ""}`;
+    card.className = `teaser-card ${ordered ? "voted" : ""}`;
+    card.setAttribute("aria-pressed", String(ordered));
     card.innerHTML = `
-      <span class="teaser-lock">${voted ? "✅ 已点菜" : "🔒 下期预告"}</span>
+      <span class="teaser-lock">${ordered ? "✅ 已点上桌" : "➕ 下局加菜"}</span>
       <span class="teaser-icon" aria-hidden="true">${ep.icon}</span>
       <span class="teaser-name">${ep.name}</span>
-      <span class="teaser-votes">${(ep.votes + (voted ? 1 : 0)).toLocaleString("zh-CN")} 人想炫</span>
+      <span class="teaser-votes">${(ep.votes + (ordered ? 1 : 0)).toLocaleString("zh-CN")} 人已点</span>
     `;
     card.addEventListener("click", () => {
+      const next = [...save.selectedDishIds];
+      const idx = next.indexOf(ep.id);
+      if (idx >= 0) {
+        if (next.length > 1) {
+          next.splice(idx, 1);
+          const restore = DEFAULT_DISH_IDS.find((id) => !next.includes(id));
+          if (restore && next.length < 6) next.push(restore);
+        }
+      } else {
+        if (next.length >= 6) {
+          let swapIdx = -1;
+          for (let i = next.length - 1; i >= 0; i--) {
+            if (!SPECIAL_DISH_IDS.has(next[i])) {
+              swapIdx = i;
+              break;
+            }
+          }
+          if (swapIdx >= 0) next.splice(swapIdx, 1);
+        }
+        next.push(ep.id);
+      }
+      save.selectedDishIds = sanitizeDishIds(next);
       save.votedId = ep.id;
       writeSave(save);
       audio.playSoftClick();
+      updateOrderButton();
+      updateReplayButtonLabel();
       renderTeaserGrid();
     });
     teaserGrid.appendChild(card);
   });
+  updateReplayButtonLabel();
+}
+
+function computeEatingIQ(score, totalBites, clearedCount) {
+  if (totalBites <= 0 && score <= 0) {
+    return { iq: 0, avgPerBite: 0, rank: EATING_IQ_RANKS[0] };
+  }
+  const scorePart = 55 * Math.min(1, Math.pow(Math.max(0, score) / 22000, 0.78));
+  const avgPerBite = totalBites > 0 ? score / totalBites : 0;
+  const perBitePart = 32 * Math.min(1, Math.pow(avgPerBite / 760, 0.85));
+  const pacePart =
+    clearedCount > 0
+      ? 13 * Math.max(0.25, Math.min(1, (14 - totalBites / clearedCount) / 8)) * Math.min(1, clearedCount / 3)
+      : Math.min(5, totalBites * 0.45);
+  const iq = Math.max(15, Math.min(100, Math.round(scorePart + perBitePart + pacePart)));
+  let rank = EATING_IQ_RANKS[0];
+  for (const item of EATING_IQ_RANKS) {
+    if (iq >= item.minIQ) rank = item;
+  }
+  return { iq, avgPerBite: Math.round(avgPerBite), rank };
 }
 
 function openResultModal(clearedAll, timeBonus) {
+  const finalScore = Math.floor(state.score);
+  const iqRes = computeEatingIQ(finalScore, engine.totalBites, engine.clearedCount);
+
   save.roundsPlayed += 1;
-  save.bestScore = Math.max(save.bestScore, Math.floor(state.score));
+  save.bestScore = Math.max(save.bestScore || 0, finalScore);
+  save.bestEatIQ = Math.max(save.bestEatIQ || 0, iqRes.iq);
   writeSave(save);
 
-  let titleObj = RESULT_TITLES[0];
-  for (const item of RESULT_TITLES) {
-    if (state.score >= item.minScore) titleObj = item;
-  }
-
-  const beatPct = Math.min(99, Math.max(58, Math.round(56 + (state.score / 13500) * 43)));
+  const beatPct = iqRes.iq === 0 ? 12 : Math.min(99, Math.max(35, Math.round(28 + iqRes.iq * 0.71)));
+  const gradeEl = $("#res-iq-grade");
 
   $("#res-heading").textContent = clearedAll ? "✨ 全桌光盘大胜利！" : "📦 温馨打包 · 粒米不浪费";
-  $("#res-beat").textContent = `超过 ${beatPct}% 深夜干饭党`;
-  $("#res-title-badge").textContent = titleObj.title;
-  $("#res-title-desc").textContent = titleObj.desc;
+  $("#res-beat").textContent = `吃商 ${iqRes.iq} 分 · 超过 ${beatPct}% 深夜干饭党`;
+  $("#res-iq-score").textContent = String(iqRes.iq);
+  gradeEl.textContent = iqRes.rank.grade;
+  gradeEl.className = `iq-grade grade-${iqRes.rank.grade.toLowerCase()}`;
+  $("#res-iq-fill").style.setProperty("--iq", String(iqRes.iq / 100));
+  $("#res-iq-formula").textContent = `馋哭值 ${finalScore.toLocaleString("zh-CN")} · 咬了 ${engine.totalBites} 口 · 每口均分 ${iqRes.avgPerBite.toLocaleString("zh-CN")}`;
+  $("#res-title-badge").textContent = iqRes.rank.label;
+  $("#res-title-desc").textContent = iqRes.rank.comment;
+  const beforeEl = $("#res-before-visual");
+  if (beforeEl) beforeEl.textContent = `🍽️ 深夜 ${sessionDishes.length} 道硬菜`;
   $("#res-after-visual").textContent = clearedAll ? "✨ 反光净桌" : "📦 温馨盒装";
-  $("#res-score").textContent = Math.floor(state.score).toLocaleString("zh-CN");
-  $("#res-plates").textContent = `${engine.clearedCount}/${DISHES.length} 盘`;
+  $("#res-score").textContent = finalScore.toLocaleString("zh-CN");
+  $("#res-plates").textContent = `${engine.clearedCount}/${sessionDishes.length} 盘`;
   $("#res-bites").textContent = `${engine.totalBites} 口`;
   $("#res-time-bonus").textContent =
     timeBonus > 0
-      ? `含极速光盘加分 +${timeBonus.toLocaleString("zh-CN")}`
-      : `最佳战绩：${save.bestScore.toLocaleString("zh-CN")}`;
+      ? `含极速光盘加分 +${timeBonus.toLocaleString("zh-CN")} · 最高吃商 ${save.bestEatIQ} 分`
+      : `最佳战绩：${save.bestScore.toLocaleString("zh-CN")} · 最高吃商 ${save.bestEatIQ} 分`;
 
   const badgeRow = $("#res-badges");
   badgeRow.innerHTML = "";
   const earned = [];
-  if (clearedAll) earned.push({ text: "🍽️ 五道硬菜全光盘", cool: false });
+  if (clearedAll) earned.push({ text: `🍽️ ${sessionDishes.length}道硬菜全光盘`, cool: false });
   if (clearedAll && state.timeLeft >= 12) earned.push({ text: "⚡ 极速清桌达人", cool: false });
   if (state.feverCount >= 2) earned.push({ text: "❄️ 冰爽解腻大师", cool: true });
   if (engine.skewerTowerCount > 0) earned.push({ text: `🍡 签子塔 ×${engine.skewerTowerCount}`, cool: false });
@@ -1077,8 +1376,42 @@ function openResultModal(clearedAll, timeBonus) {
 
 resultDialog.addEventListener("close", () => {
   resultDialog.returnValue = "";
+  sessionDishes = buildSessionDishes(save.selectedDishIds);
+  engine.setDishes(sessionDishes);
   startSession();
 });
+
+// === Free Dish Ordering Dialog (#order-dialog) ===
+if (orderBtnEl && orderDialog) {
+  orderBtnEl.addEventListener("click", () => {
+    audio.unlock();
+    audio.playSoftClick();
+    draftDishIds = [...save.selectedDishIds];
+    orderNoticeText = "";
+    renderOrderDialog();
+    if (!orderDialog.open) orderDialog.showModal();
+  });
+}
+
+if (resetMenuBtnEl) {
+  resetMenuBtnEl.addEventListener("click", () => {
+    audio.playSoftClick();
+    draftDishIds = [...DEFAULT_DISH_IDS];
+    orderNoticeText = "已恢复默认 6 道经典菜～";
+    renderOrderDialog();
+  });
+}
+
+if (orderDialog) {
+  orderDialog.addEventListener("close", () => {
+    const action = orderDialog.returnValue;
+    orderDialog.returnValue = "";
+    if (action === "serve") {
+      applySelectedMenu(draftDishIds);
+      startSession();
+    }
+  });
+}
 
 // === Compact Sound Toggle Toolbar ===
 soundBtnEl.addEventListener("click", () => {
@@ -1110,6 +1443,19 @@ function tick(now) {
     if (state.spicyLockLeft > 0) {
       state.spicyLockLeft = Math.max(0, state.spicyLockLeft - dt);
     }
+    if (state.spicyAlertLeft > 0) {
+      state.spicyAlertLeft = Math.max(0, state.spicyAlertLeft - dt);
+    }
+    if (state.colaTapHintLeft > 0) {
+      state.colaTapHintLeft = Math.max(0, state.colaTapHintLeft - dt);
+    }
+    if (state.spicyHoldFullLeft > 0) {
+      state.spicyHoldFullLeft = Math.max(0, state.spicyHoldFullLeft - dt);
+      if (state.spicyHoldFullLeft === 0 && state.feverLeft <= 0 && state.heat > 86) {
+        state.heat = 86;
+        engine.heat = state.heat;
+      }
+    }
 
     // FEVER timer or gentle natural heat decay
     if (state.feverLeft > 0) {
@@ -1121,9 +1467,9 @@ function tick(now) {
     }
 
     // Active Hold: Cold Noodle Cheese Stretch
-    const activeDish = engine.cameraMode === "closeup" && engine.activeDishIndex >= 0 ? DISHES[engine.activeDishIndex] : null;
+    const activeDish = engine.cameraMode === "closeup" && engine.activeDishIndex >= 0 ? sessionDishes[engine.activeDishIndex] : null;
     if (state.holdingDish && activeDish?.mode === "stretch" && !state.clearedOverlay) {
-      const stretchSpeed = state.stretchGoldBoost ? 1.24 : 0.92;
+      const stretchSpeed = 0.92;
       state.stretchProg = Math.min(1, state.stretchProg + dt * stretchSpeed);
       engine.stretchProgress = state.stretchProg;
       if (state.stretchProg - state.lastStretchTick >= 0.16) {
@@ -1135,16 +1481,16 @@ function tick(now) {
       }
     }
 
-    // Active Hold: Garlic Squid Continuous Vermicelli Slurp!
+    // Active Hold: Garlic Squid & Luosifen Continuous Slurp!
     if (state.holdingDish && activeDish?.mode === "slurp" && !state.clearedOverlay) {
-      const interval = (state.feverLeft > 0 ? 0.16 : 0.25) / (state.slurpGoldBoost ? 1.3 : 1.0);
+      const interval = state.feverLeft > 0 ? 0.16 : 0.25;
       state.slurpAccumSec += dt;
       if (state.slurpAccumSec >= interval) {
         state.slurpAccumSec -= interval;
         executeDishBite(0, 0, {
           autoTarget: true,
           skipAudio: true,
-          bonusMult: state.slurpGoldBoost ? 1.25 : 1.0,
+          bonusMult: 1.0,
         });
       }
     }
@@ -1209,7 +1555,9 @@ stageShell.addEventListener("contentvisibilityautostatechange", (event) => {
 
 async function init() {
   buildSauceDock();
+  engine.dishes = sessionDishes;
   await engine.loadAssets();
+  updateOrderButton();
   startSession();
   rafId = requestAnimationFrame(tick);
 }
