@@ -228,7 +228,7 @@ function createInitialState() {
   return {
     phase: "ready", // "ready" | "playing" | "timeout_prompt" | "ended"
     elapsed: 0,
-    timeLeft: GAME_CONFIG.durationSeconds ?? 35,
+    timeLeft: GAME_CONFIG.durationSeconds ?? 68,
     overtimeUsed: false,
     score: 0,
     combo: 0,
@@ -740,12 +740,12 @@ function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, a
     engine.repositionTargetAngle(dishIndex);
   }
 
-  // Update heat (grace period keeps heat gentle; cold tanghulu cools grease!)
+  // Update heat (gentle unhurried pace; cold tanghulu cools grease!)
   if (dish.heatPerBite < 0) {
     state.heat = Math.max(0, state.heat + dish.heatPerBite);
     engine.heat = state.heat;
   } else if (!isFever) {
-    addHeat(dish.heatPerBite * (inGrace ? 0.35 : 1));
+    addHeat(dish.heatPerBite * (inGrace ? 0.35 : 0.85));
   }
 
   if (biteRes.allCleared) {
@@ -787,7 +787,7 @@ function handleSingleDishCleared(biteRes) {
     ) {
       returnFromCloseup();
     }
-  }, 900);
+  }, 1450);
 }
 
 function handleAllCleared(biteRes) {
@@ -812,7 +812,7 @@ function handleAllCleared(biteRes) {
   colaRingEl.style.setProperty("--p", "0");
   colaBtnEl.classList.remove("is-holding");
 
-  const timeBonus = Math.round(state.timeLeft * 60);
+  const timeBonus = Math.round(state.timeLeft * 35);
   state.score += timeBonus;
   state.lastClearedAll = true;
   state.lastTimeBonus = timeBonus;
@@ -834,7 +834,7 @@ function handleAllCleared(biteRes) {
     if (state.phase === "ended" && !resultDialog.open) {
       openResultModal(true, timeBonus);
     }
-  }, 1150);
+  }, 1650);
 }
 
 function returnFromCloseup() {
@@ -1104,7 +1104,7 @@ function releaseDishHold(e) {
 
     if (engine.cameraMode === "closeup" && !state.clearedOverlay && state.phase === "playing") {
       if (!(hadBigBiteOnDown && p < 0.22)) {
-        const isGold = p >= 0.58 && p <= 0.92;
+        const isGold = p >= 0.54 && p <= 0.94;
         audio.playCheeseSnap(isGold);
         executeDishBite(0, 0, {
           autoTarget: true,
@@ -1164,13 +1164,14 @@ function releaseColaHold(e) {
   if (!state.holdingCola) return;
   if (e && state.colaPointerId !== null && e.pointerId !== state.colaPointerId) return;
 
-  const holdTarget = GAME_CONFIG.colaHoldSeconds ?? 0.56;
+  const holdTarget = GAME_CONFIG.colaHoldSeconds ?? 0.95;
   const releasedEarly =
     state.colaHoldSec > 0 && state.colaHoldSec < holdTarget && state.colaCharges > 0 && state.phase === "playing";
   if (releasedEarly) {
     state.colaTapHintLeft = 1.6;
   }
 
+  audio.stopColaLoop();
   state.holdingCola = false;
   state.colaPointerId = null;
   state.colaHoldSec = 0;
@@ -1610,13 +1611,13 @@ function tick(now) {
       engine.heat = state.heat;
     }
 
-    // Active Hold: Cold Noodle Cheese Stretch
+    // Active Hold: Cold Noodle / Pizza Cheese Stretch (relaxed pace)
     const activeDish = engine.cameraMode === "closeup" && engine.activeDishIndex >= 0 ? sessionDishes[engine.activeDishIndex] : null;
     if (state.holdingDish && activeDish?.mode === "stretch" && !state.clearedOverlay) {
-      const stretchSpeed = 0.92;
+      const stretchSpeed = 0.56;
       state.stretchProg = Math.min(1, state.stretchProg + dt * stretchSpeed);
       engine.stretchProgress = state.stretchProg;
-      if (state.stretchProg - state.lastStretchTick >= 0.16) {
+      if (state.stretchProg - state.lastStretchTick >= 0.24) {
         state.lastStretchTick = state.stretchProg;
         audio.playStretchTick(state.stretchProg);
       }
@@ -1625,9 +1626,9 @@ function tick(now) {
       }
     }
 
-    // Active Hold: Garlic Squid & Luosifen Continuous Slurp!
+    // Active Hold: Garlic Squid & Luosifen Continuous Slurp (relaxed pace)
     if (state.holdingDish && activeDish?.mode === "slurp" && !state.clearedOverlay) {
-      const interval = state.feverLeft > 0 ? 0.16 : 0.25;
+      const interval = state.feverLeft > 0 ? 0.30 : 0.42;
       state.slurpAccumSec += dt;
       if (state.slurpAccumSec >= interval) {
         state.slurpAccumSec -= interval;
@@ -1639,10 +1640,10 @@ function tick(now) {
       }
     }
 
-    // Active Hold: Iced Cola Gulp (~0.56s triggers FEVER!)
+    // Active Hold: Iced Cola Gulp (~0.95s triggers FEVER!)
     if (state.holdingCola && state.colaCharges > 0) {
       state.colaHoldSec += dt;
-      const holdTarget = GAME_CONFIG.colaHoldSeconds ?? 0.56;
+      const holdTarget = GAME_CONFIG.colaHoldSeconds ?? 0.95;
       const p = Math.min(1, state.colaHoldSec / holdTarget);
       engine.colaDrinkProgress = p;
       colaRingEl.style.setProperty("--p", String(p));

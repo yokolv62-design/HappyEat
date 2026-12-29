@@ -4,13 +4,44 @@
 // skewer sizzle & bamboo clinks, cheese stretch ticks & golden snap, continuous LFO
 // vermicelli slurps, escalating glassy tanghulu cracks, fizzy iced cola gulps & FEVER chord.
 
+const DEV_SFX_MANIFEST = {
+  cola_open: "assets/sfx/cola_open.mp3",
+  cola_fizz: "assets/sfx/cola_fizz.mp3",
+  cola_gulp: "assets/sfx/cola_gulp.mp3",
+  cola_gulp_2: "assets/sfx/cola_gulp_2.mp3",
+  cola_ahhh: "assets/sfx/cola_ahhh.mp3",
+  poprocks: "assets/sfx/poprocks.mp3",
+};
+
 class AsmrAudioEngine {
   constructor() {
     this.ctx = null;
+    this.masterOut = null;
     this.noiseBuffer = null;
     this.muted = false;
     this.slurpNodes = null;
-    this.colaNodes = null;
+    this._colaVoices = [];
+    this._rawArrays = new Map();
+    this._buffers = new Map();
+    this._decoding = new Set();
+    this._channelVoices = new Map();
+    this._preloadStarted = false;
+    this.preload();
+  }
+
+  preload() {
+    if (this._preloadStarted) return;
+    this._preloadStarted = true;
+    for (const [key, url] of Object.entries(DEV_SFX_MANIFEST)) {
+      fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((arr) => {
+          if (!arr) return;
+          this._rawArrays.set(key, arr);
+          if (this.ctx) this._decodeKey(key);
+        })
+        .catch(() => {});
+    }
   }
 
   unlock() {
@@ -18,12 +49,115 @@ class AsmrAudioEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return false;
       this.ctx = new AudioCtx();
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -11;
+      comp.knee.value = 18;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.005;
+      comp.release.value = 0.14;
+      comp.connect(this.ctx.destination);
+      this.masterOut = comp;
       this.noiseBuffer = this._createNoiseBuffer(1.2);
+      this._decodeAllPending();
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
+    this._decodeAllPending();
     return true;
+  }
+
+  _decodeAllPending() {
+    if (!this.ctx) return;
+    for (const key of this._rawArrays.keys()) {
+      if (!this._buffers.has(key) && !this._decoding.has(key)) {
+        this._decodeKey(key);
+      }
+    }
+  }
+
+  _decodeKey(key) {
+    if (!this.ctx || this._buffers.has(key) || this._decoding.has(key)) return;
+    const raw = this._rawArrays.get(key);
+    if (!raw) return;
+    this._decoding.add(key);
+    try {
+      this.ctx
+        .decodeAudioData(raw.slice(0))
+        .then((audioBuf) => {
+          this._buffers.set(key, audioBuf);
+          this._decoding.delete(key);
+        })
+        .catch(() => {
+          this._decoding.delete(key);
+        });
+    } catch {
+      this._decoding.delete(key);
+    }
+  }
+
+  _playSample(key, opts = {}) {
+    if (this.muted || !this.unlock()) return null;
+    const buf = this._buffers.get(key);
+    if (!buf) return null;
+    const {
+      gain = 0.85,
+      rate = 1.0,
+      rateJitter = 0.04,
+      delay = 0,
+      maxDuration = null,
+      fadeOut = 0.045,
+      channel = null,
+      maxPolyphony = 2,
+    } = opts;
+    const now = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const jitter = rateJitter > 0 ? (Math.random() * 2 - 1) * rateJitter : 0;
+    src.playbackRate.value = Math.max(0.65, Math.min(1.45, rate + jitter));
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(gain, now + 0.008);
+    const availDur = Math.max(0.04, buf.duration / src.playbackRate.value);
+    const playDur = maxDuration ? Math.min(availDur, maxDuration) : availDur;
+    const fadeDur = Math.min(fadeOut, playDur * 0.35);
+    const endAt = now + playDur;
+    g.gain.setValueAtTime(gain, Math.max(now + 0.01, endAt - fadeDur));
+    g.gain.exponentialRampToValueAtTime(0.0001, endAt);
+    src.connect(g);
+    g.connect(this.masterOut || this.ctx.destination);
+    const voice = { src, g, stopped: false };
+    if (channel) {
+      const list = this._channelVoices.get(channel) || [];
+      while (list.length >= maxPolyphony) {
+        this._fadeOutVoice(list.shift(), 0.05);
+      }
+      list.push(voice);
+      this._channelVoices.set(channel, list);
+      src.onended = () => {
+        const cur = this._channelVoices.get(channel);
+        if (cur) {
+          const idx = cur.indexOf(voice);
+          if (idx >= 0) cur.splice(idx, 1);
+        }
+      };
+    }
+    src.start(now, 0, playDur + 0.02);
+    return voice;
+  }
+
+  _fadeOutVoice(voice, fadeSec = 0.06) {
+    if (!voice || voice.stopped || !this.ctx) return;
+    voice.stopped = true;
+    const now = this.ctx.currentTime;
+    try {
+      voice.g.gain.cancelScheduledValues(now);
+      voice.g.gain.setValueAtTime(Math.max(0.0001, voice.g.gain.value), now);
+      voice.g.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+      voice.src.stop(now + fadeSec + 0.015);
+    } catch {
+      // Ignore already stopped
+    }
   }
 
   setMuted(muted) {
@@ -338,7 +472,21 @@ class AsmrAudioEngine {
       return;
     }
 
-    // 5) Pop Rocks (邪修跳跳糖): signature high-frequency crackling crystal fireworks ASMR!
+    // 5) Pop Rocks (邪修跳跳糖): real recorded crackling Pop Rocks ASMR!
+    if (
+      this._playSample("poprocks", {
+        gain: 0.92,
+        rate: 1.0,
+        rateJitter: 0.04,
+        maxDuration: 1.45,
+        fadeOut: 0.2,
+        channel: "sauce",
+        maxPolyphony: 2,
+      })
+    ) {
+      return;
+    }
+
     const popCount = 14;
     for (let i = 0; i < popCount; i++) {
       const delay = i < 4 ? i * 0.024 : 0.09 + Math.pow((i - 3) / (popCount - 3), 1.25) * 0.92 + (Math.random() - 0.5) * 0.04;
@@ -515,26 +663,48 @@ class AsmrAudioEngine {
     });
   }
 
-  // Carbonated iced cola gulp ("吨! 吨! 吨!")
+  // Real carbonated iced cola open + clean human gulps ("吨! 吨! 吨!")
   playColaGulp(step = 0) {
-    this.vibrate(15);
+    this.vibrate(14);
     if (this.muted || !this.unlock()) return;
+
+    if (step === 0) {
+      const vOpen = this._playSample("cola_open", {
+        gain: 0.48,
+        rate: 1.04,
+        maxDuration: 0.72,
+        fadeOut: 0.14,
+        channel: "cola_fizz",
+        maxPolyphony: 1,
+      });
+      if (vOpen) this._colaVoices.push(vOpen);
+    } else if (step === 1) {
+      const vFizz = this._playSample("cola_fizz", {
+        gain: 0.4,
+        rate: 1.02,
+        maxDuration: 0.85,
+        fadeOut: 0.18,
+        channel: "cola_fizz",
+        maxPolyphony: 1,
+      });
+      if (vFizz) this._colaVoices.push(vFizz);
+    }
+
+    const gulpKey = step % 2 === 0 ? "cola_gulp" : "cola_gulp_2";
+    const vGulp = this._playSample(gulpKey, {
+      gain: 0.88,
+      rate: 0.98 + step * 0.03,
+      rateJitter: 0.03,
+      channel: "cola_gulp",
+      maxPolyphony: 1,
+    });
+    if (vGulp) {
+      this._colaVoices.push(vGulp);
+      return;
+    }
+
+    // Lightweight fallback only before MP3 finishes decoding
     const now = this.ctx.currentTime;
-
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(190 + step * 25, now);
-    osc.frequency.exponentialRampToValueAtTime(410 + step * 35, now + 0.09);
-    osc.frequency.exponentialRampToValueAtTime(160, now + 0.15);
-    g.gain.setValueAtTime(0.28, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.17);
-
-    // Fizzy carbonation hiss
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const hp = this.ctx.createBiquadFilter();
@@ -545,16 +715,37 @@ class AsmrAudioEngine {
     ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
     src.connect(hp);
     hp.connect(ng);
-    ng.connect(this.ctx.destination);
+    ng.connect(this.masterOut || this.ctx.destination);
     src.start(now, Math.random() * 0.4, 0.24);
   }
 
-  // Refreshing "哈——❄️" FEVER trigger chord + icy sparkle sweep
+  // Refreshing real human "哈——❄️" exhale + crisp ice-cold carbonation fizz on FEVER trigger!
   playFeverBurst() {
-    this.vibrate([24, 16, 36, 16, 48]);
+    this.vibrate([22, 16, 32, 16, 40]);
     if (this.muted || !this.unlock()) return;
-    const now = this.ctx.currentTime;
+    this.stopColaLoop();
 
+    const vFizz = this._playSample("cola_fizz", {
+      gain: 0.56,
+      rate: 1.04,
+      maxDuration: 1.4,
+      fadeOut: 0.35,
+      channel: "cola_fizz",
+      maxPolyphony: 1,
+    });
+    const vAhhh = this._playSample("cola_ahhh", {
+      gain: 0.96,
+      rate: 0.99,
+      rateJitter: 0.02,
+      delay: 0.08,
+      maxDuration: 1.32,
+      fadeOut: 0.2,
+      channel: "human_breath",
+      maxPolyphony: 1,
+    });
+    if (vFizz || vAhhh) return;
+
+    const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const bp = this.ctx.createBiquadFilter();
@@ -568,26 +759,15 @@ class AsmrAudioEngine {
     ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
     src.connect(bp);
     bp.connect(ng);
-    ng.connect(this.ctx.destination);
+    ng.connect(this.masterOut || this.ctx.destination);
     src.start(now, 0, 0.55);
-
-    [523.25, 659.25, 783.99, 1046.5, 1174.66].forEach((freq, i) => {
-      const t = now + i * 0.055;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.16, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
-      osc.connect(g);
-      g.connect(this.ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.38);
-    });
   }
 
   stopColaLoop() {
-    this.colaNodes = null;
+    for (const v of this._colaVoices) {
+      this._fadeOutVoice(v, 0.08);
+    }
+    this._colaVoices = [];
   }
 
   // Clean plate chime ("光盘+1 ✨")

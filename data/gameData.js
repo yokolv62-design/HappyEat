@@ -4,20 +4,20 @@
 
 export const GAME_CONFIG = {
   title: "干饭小饕餮：深夜光盘大作战",
-  durationSeconds: 35,
-  overtimeSeconds: 15,
-  gracePeriodSeconds: 8,
-  feverDurationSeconds: 6,
+  durationSeconds: 68,
+  overtimeSeconds: 20,
+  gracePeriodSeconds: 12,
+  feverDurationSeconds: 7.5,
   feverTriggerMinHeat: 35,
   superFeverThreshold: 72,
   colaCharges: 3,
-  colaHoldSeconds: 0.56,
+  colaHoldSeconds: 0.95,
   // jq curved golden arc timing gauge (placed cleanly on the LEFT side x=30..75)
   goldArcMinAngle: Math.PI - 0.68, // Lower-left tip (~141°)
   goldArcMaxAngle: Math.PI + 0.68, // Upper-left tip (~219°)
-  goldSweetHalfAngle: 0.20,
-  goldBaseSpeed: 1.65,
-  goldSpeedStep: 0.22,
+  goldSweetHalfAngle: 0.24,
+  goldBaseSpeed: 1.05,
+  goldSpeedStep: 0.08,
   goldBigBiteScoreMult: 1.8,
 };
 
