@@ -17,6 +17,8 @@ import {
   performBiteOnDish,
   isPointOnRemainingFood,
   stampOilDroplet,
+  pruneSauceLayer,
+  sampleEdibleFoodPoints,
 } from "./biteRenderer.js";
 
 export const LOGICAL_W = 540;
@@ -27,10 +29,11 @@ const DRAG_TAP_THRESHOLD = 16;
 const DRAG_SNAP_DIST = 66;
 const DRAG_RELEASE_TEAR = 24;
 
-// Curved golden arc timing gauge geometry (safely right of hero food & left of Douyin right-15% x=459!)
-const ARC_CX = 216;
-const ARC_CY = 472;
-const GOLD_ARC_R = 208; // x spans 368..424, y spans 332..612
+// Curved golden arc timing gauge geometry (placed cleanly in the right-side 15% strip x=464..510
+// for full-screen mini-program play, keeping the close-up hero food 100% unobstructed!)
+const ARC_CX = 306;
+const ARC_CY = 444;
+const GOLD_ARC_R = 204; // With ±0.68 rad: x spans 464.6..510, y spans 316..572
 
 // Upper-right Clean-Plate & Bamboo Skewer Tower (below top HUD y=144, above skewers, left of x=459!)
 const TOWER_X = 388;
@@ -144,6 +147,8 @@ export class FeastEngine {
     this.steamWisps = [];
     this.flyingProps = [];
     this.sfxPopups = [];
+    this.saucePours = [];
+    this.sauceWisps = [];
     this._seedSteamWisps();
   }
 
@@ -266,6 +271,8 @@ export class FeastEngine {
     this.particles = [];
     this.flyingProps = [];
     this.sfxPopups = [];
+    this.saucePours = [];
+    this.sauceWisps = [];
 
     for (const ds of this.dishStates) {
       if (ds) resetDishState(ds);
@@ -577,10 +584,10 @@ export class FeastEngine {
       this.launchFlyingSkewer(worldPt.x, worldPt.y);
     }
 
-    // Restrained compact SFX feedback (positioned cleanly near top-right arc or above bite, never blocking food!)
+    // Restrained compact SFX feedback (kept comfortably inside viewport, never clipping right edge)
     if (sfxWord) {
       const isHighlight = isPerfect || isFever;
-      const popX = isHighlight ? ARC_CX + GOLD_ARC_R - 44 : clamp(worldPt.x, 96, 368);
+      const popX = isHighlight ? 416 : clamp(worldPt.x, 96, 396);
       const popY = isHighlight ? ARC_CY + Math.sin(this.targetAngle) * GOLD_ARC_R - 26 : clamp(worldPt.y - 34, 232, 610);
       this.addSfxPopup(
         sfxWord,
@@ -747,6 +754,730 @@ export class FeastEngine {
       return { wasDrag: true, biteResult };
     }
     return { wasDrag: true, biteResult: null };
+  }
+
+  // ===========================================================================
+  // Curated Seasonings: Animated Pour/Shower + Food-Clipped Stamping & Live VFX
+  // ===========================================================================
+
+  applySauceToDish(dishIndex, sauce) {
+    const ds = this.dishStates[dishIndex];
+    const dish = DISHES[dishIndex];
+    if (!ds || !dish || ds.cleared || !sauce) return null;
+
+    const sampled = sampleEdibleFoodPoints(ds, 44);
+    if (sampled.points.length === 0) return null;
+
+    const wasAlreadyApplied = ds.appliedSauces.has(sauce.id);
+    ds.appliedSauces.add(sauce.id);
+
+    const b = sampled.bounds;
+    const spanX = Math.max(48, b.maxX - b.minX);
+    const spanY = Math.max(48, b.maxY - b.minY);
+    const seed = Math.random() * 100;
+
+    if (sauce.id === "houttuynia") {
+      // 24 chopped pale-celadon root segments (with signature reddish-brown node) + 16 torn emerald leaves
+      const items = [];
+      const total = Math.min(40, sampled.points.length);
+      for (let i = 0; i < total; i++) {
+        const pt = sampled.points[i];
+        const isRoot = i < 24;
+        items.push({
+          kind: isRoot ? "root" : "leaf",
+          x: pt.x,
+          y: pt.y,
+          len: isRoot ? (11 + Math.random() * 6.5) * SCALE : (7.5 + Math.random() * 5) * SCALE,
+          wid: isRoot ? (4.4 + Math.random() * 1.4) * SCALE : (5.5 + Math.random() * 3.5) * SCALE,
+          rot: Math.random() * Math.PI * 2,
+          delay: (i / total) * 0.42 + Math.random() * 0.08,
+          leafColor: ["#2d6a4f", "#40916c", "#62b687"][i % 3],
+          seed: seed + i * 2.7,
+          stamped: false,
+        });
+      }
+      this.saucePours.push({
+        type: "houttuynia",
+        dishIndex,
+        sauce,
+        items,
+        t: 0,
+        dur: 0.48,
+      });
+    } else if (sauce.id === "suansun") {
+      // 24 golden pickled bamboo shoot shreds + crimson chili-oil sheen pools + toasted sesame + playful aroma wisps!
+      const items = [];
+      const total = Math.min(34, sampled.points.length);
+      for (let i = 0; i < total; i++) {
+        const pt = sampled.points[i];
+        const isShoot = i < 24;
+        items.push({
+          kind: isShoot ? "shoot" : "oilPool",
+          x: pt.x,
+          y: pt.y,
+          len: (13 + Math.random() * 9) * SCALE,
+          wid: (3.2 + Math.random() * 1.8) * SCALE,
+          curve: (Math.random() - 0.5) * 6.5 * SCALE,
+          r: (14 + Math.random() * 11) * SCALE,
+          rot: Math.random() * Math.PI * 2,
+          delay: (i / total) * 0.40 + Math.random() * 0.08,
+          seed: seed + i * 3.1,
+          stamped: false,
+        });
+      }
+      this.saucePours.push({
+        type: "suansun",
+        dishIndex,
+        sauce,
+        items,
+        t: 0,
+        dur: 0.46,
+      });
+
+      // Spawn 4 playful curling aroma wisps rising gently off the dish!
+      const cl = dish.closeupLayout;
+      for (let w = 0; w < 4; w++) {
+        this.sauceWisps.push({
+          kind: "aroma",
+          x: cl.cx + (w - 1.5) * 58 + (Math.random() - 0.5) * 18,
+          y: cl.cy - 20 + (Math.random() - 0.5) * 44,
+          t: 0,
+          dur: 1.55 + Math.random() * 0.35,
+          phase: Math.random() * Math.PI * 2,
+          amp: 12 + Math.random() * 8,
+        });
+      }
+    } else if (sauce.id === "wasabi") {
+      // Sculpted vibrant emerald-lime wasabi paste S-ribbon extruded from piping nozzle!
+      const steps = 22;
+      const pts = [];
+      const isNarrow = dish.mode === "crystal";
+      const padX = Math.min(20, spanX * 0.14);
+      const padY = Math.min(20, spanY * 0.14);
+      const x0 = b.minX + padX;
+      const x1 = b.maxX - padX;
+      const yMid = b.cy;
+      const ampY = Math.max(22, (spanY - padY * 2) * (isNarrow ? 0.38 : 0.36));
+
+      for (let i = 0; i < steps; i++) {
+        const u = i / (steps - 1);
+        const x = isNarrow
+          ? b.cx + Math.sin(u * Math.PI * 4.2 + seed * 0.2) * Math.max(18, spanX * 0.28)
+          : lerp(x0, x1, u);
+        const y = isNarrow
+          ? lerp(b.minY + padY, b.maxY - padY, u)
+          : yMid + Math.sin(u * Math.PI * 3.2 + seed * 0.25) * ampY;
+        pts.push({
+          x: clamp(x, 16, WORK_SIZE - 16),
+          y: clamp(y, 16, WORK_SIZE - 16),
+          width: (9.5 + Math.sin(u * Math.PI * 5 + seed) * 2.4) * SCALE,
+          prev: i > 0 ? pts[i - 1] : null,
+        });
+      }
+      this.saucePours.push({
+        type: "wasabi",
+        dishIndex,
+        sauce,
+        pts,
+        t: 0,
+        dur: 0.40,
+        stampedIdx: -1,
+      });
+
+      // Cool nostril-zing lime-mint mist bursts!
+      const cl = dish.closeupLayout;
+      for (let i = 0; i < 14; i++) {
+        const ang = -Math.PI * 0.85 + Math.random() * Math.PI * 0.7;
+        const spd = 85 + Math.random() * 145;
+        this.particles.push({
+          kind: "zingSpark",
+          x: cl.cx + (Math.random() - 0.5) * 140,
+          y: cl.cy + (Math.random() - 0.5) * 100,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 40,
+          gravity: -35,
+          size: 3.2 + Math.random() * 4.2,
+          alpha: 0.92,
+          life: 0.48 + Math.random() * 0.34,
+          maxLife: 0.82,
+          rot: Math.random() * Math.PI,
+          vrot: (Math.random() - 0.5) * 7,
+        });
+      }
+    } else if (sauce.id === "sesame") {
+      // Rich cascading Beijing二八 sesame-paste silk waterfall ribbons + toasted white sesame seeds!
+      const isNarrow = dish.mode === "crystal";
+      const ribbons = isNarrow ? 1 : 2;
+      const segs = [];
+      const padX = Math.min(20, spanX * 0.12);
+      const padY = Math.min(22, spanY * 0.16);
+      for (let r = 0; r < ribbons; r++) {
+        const steps = 13;
+        const baseY = ribbons === 1 ? b.cy : b.cy + (r === 0 ? -spanY * 0.19 : spanY * 0.19);
+        const ribbonPts = [];
+        for (let i = 0; i < steps; i++) {
+          const u = i / (steps - 1);
+          const x = isNarrow
+            ? b.cx + Math.sin(u * Math.PI * 2.8 + seed) * Math.max(16, spanX * 0.24)
+            : lerp(b.minX + padX, b.maxX - padX, r % 2 === 0 ? u : 1 - u);
+          const y = isNarrow
+            ? lerp(b.minY + padY, b.maxY - padY, u)
+            : clamp(baseY + Math.sin(u * Math.PI * 2.3 + seed + r * 1.9) * (spanY * 0.14), b.minY + 12, b.maxY - 12);
+          ribbonPts.push({
+            x: clamp(x, 16, WORK_SIZE - 16),
+            y: clamp(y, 16, WORK_SIZE - 16),
+            width: (15.5 + Math.sin(u * Math.PI * 3.2 + seed) * 4.2) * SCALE,
+            dripLen: u > 0.15 && u < 0.88 && i % 3 === 1 ? (12 + Math.random() * 14) * SCALE : 0,
+          });
+        }
+        segs.push(
+          ...ribbonPts.map((pt, idx) => ({
+            ...pt,
+            ribbon: r,
+            prev: idx > 0 ? ribbonPts[idx - 1] : null,
+          }))
+        );
+      }
+      this.saucePours.push({
+        type: "sesame",
+        dishIndex,
+        sauce,
+        pts: segs,
+        t: 0,
+        dur: 0.44,
+        stampedIdx: -1,
+      });
+    } else if (sauce.id === "poprocks") {
+      // 42 vibrant multicolor popping candy crystals raining down + 18 live surface crackling poppers!
+      const palette = ["#ff5ca8", "#48e5ff", "#ffe066", "#c084fc", "#80ff72"];
+      const items = [];
+      const total = Math.min(42, sampled.points.length);
+      for (let i = 0; i < total; i++) {
+        const pt = sampled.points[i];
+        items.push({
+          x: pt.x,
+          y: pt.y,
+          size: (2.8 + Math.random() * 3.2) * SCALE,
+          color: palette[i % palette.length],
+          rot: Math.random() * Math.PI * 2,
+          delay: (i / total) * 0.36 + Math.random() * 0.08,
+          seed: seed + i * 4.1,
+          stamped: false,
+        });
+      }
+      this.saucePours.push({
+        type: "poprocks",
+        dishIndex,
+        sauce,
+        items,
+        t: 0,
+        dur: 0.44,
+      });
+    }
+
+    // Spawn matching splash/sparkle burst around hero food
+    const cl = dish.closeupLayout;
+    for (let i = 0; i < 10; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 65 + Math.random() * 135;
+      this.particles.push({
+        kind: sauce.id === "poprocks" ? "popSpark" : "oilDrop",
+        color:
+          sauce.id === "poprocks"
+            ? ["#ff66b2", "#5ce1e6", "#ffe066", "#c084fc"][i % 4]
+            : sauce.color,
+        x: cl.cx + (Math.random() - 0.5) * 140,
+        y: cl.cy + (Math.random() - 0.5) * 90,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 90,
+        gravity: sauce.id === "poprocks" ? 260 : 440,
+        size: 2.6 + Math.random() * 3.2,
+        alpha: 0.94,
+        life: 0.36 + Math.random() * 0.28,
+        maxLife: 0.64,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 10,
+      });
+    }
+
+    this.dishScaleSpring = 1.055;
+    this.dishScaleVel = 0;
+    return {
+      wasAlreadyApplied,
+      appliedIds: [...ds.appliedSauces],
+      appliedCount: ds.appliedSauces.size,
+      triggeredCombos: ds.triggeredCombos,
+    };
+  }
+
+  triggerTableSauceArmVisual(sauce) {
+    if (!sauce) return;
+    this.addSfxPopup(sauce.sfxWord, 224, 650, sauce.highlight || "#ffe066", 22, sauce.tableArmMsg);
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI * 0.85 + Math.random() * Math.PI * 0.7;
+      const spd = 70 + Math.random() * 120;
+      this.particles.push({
+        kind: sauce.id === "poprocks" ? "popSpark" : "oilDrop",
+        color: sauce.id === "poprocks" ? ["#ff66b2", "#5ce1e6", "#ffe066", "#c084fc"][i % 4] : sauce.accent || sauce.color,
+        x: 196 + (Math.random() - 0.5) * 180,
+        y: 706,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 50,
+        gravity: 300,
+        size: 2.8 + Math.random() * 3,
+        alpha: 0.94,
+        life: 0.4 + Math.random() * 0.25,
+        maxLife: 0.65,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 8,
+      });
+    }
+  }
+
+  _stampSauceItem(ds, pour, item) {
+    const ctx = ds.sauceCtx;
+    if (!ctx) return;
+    ctx.save();
+
+    if (pour.type === "houttuynia") {
+      // Subtle glistening chili-vinegar dressing oil dot beneath landing piece
+      ctx.fillStyle = "rgba(210, 68, 24, 0.22)";
+      ctx.beginPath();
+      ctx.ellipse(item.x + 1.5, item.y + 1.5, 6.2 * SCALE, 4.4 * SCALE, item.rot, 0, Math.PI * 2);
+      ctx.fill();
+      this._drawHouttuyniaPiece(ctx, item, item.x, item.y, item.rot, 1);
+    } else if (pour.type === "suansun") {
+      if (item.kind === "oilPool") {
+        // Glossy translucent red chili-oil pool + crushed chili flakes + toasted sesame!
+        const grad = ctx.createRadialGradient(item.x, item.y, 1, item.x, item.y, item.r);
+        grad.addColorStop(0, "rgba(218, 46, 16, 0.44)");
+        grad.addColorStop(0.6, "rgba(236, 92, 24, 0.22)");
+        grad.addColorStop(1, "rgba(236, 92, 24, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(item.x, item.y, item.r, item.r * 0.76, item.rot, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crushed red chili flake + white sesame
+        ctx.fillStyle = "#9c160b";
+        ctx.beginPath();
+        ctx.ellipse(item.x + 3 * SCALE, item.y - 2 * SCALE, 2.8 * SCALE, 1.8 * SCALE, item.rot, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fff1c9";
+        ctx.beginPath();
+        ctx.ellipse(item.x - 3.5 * SCALE, item.y + 2 * SCALE, 2.4 * SCALE, 1.2 * SCALE, item.rot + 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        this._drawSuansunStrip(ctx, item, item.x, item.y, item.rot, 1);
+      }
+    } else if (pour.type === "poprocks") {
+      this._drawPopRockCrystal(ctx, item, item.x, item.y, item.rot, 1);
+      // Keep up to 24 active crackling pop-rock sparkles on the dish surface!
+      if (ds.activePopRocks.length < 28 && Math.random() < 0.55) {
+        ds.activePopRocks.push({
+          x: item.x,
+          y: item.y,
+          color: item.color,
+          size: item.size,
+          life: 1.45 + Math.random() * 0.65,
+          maxLife: 2.1,
+          phase: Math.random() * Math.PI * 2,
+          freq: 14 + Math.random() * 14,
+        });
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _stampSauceRibbonStep(ds, pour, idx) {
+    const ctx = ds.sauceCtx;
+    const pt = pour.pts[idx];
+    if (!ctx || !pt || !pt.prev) return;
+    const p0 = pt.prev;
+    const w = pt.width;
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (pour.type === "wasabi") {
+      // 4-layer sculpted fresh wasabi paste extruded ribbon!
+      ctx.strokeStyle = "rgba(38, 72, 16, 0.40)";
+      ctx.lineWidth = w + 3.2;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y + 2.8);
+      ctx.lineTo(pt.x, pt.y + 2.8);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#569c1c";
+      ctx.lineWidth = w + 1.5;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+
+      const wg = ctx.createLinearGradient(p0.x, p0.y - w * 0.5, pt.x, pt.y + w * 0.5);
+      wg.addColorStop(0, "#a7ee52");
+      wg.addColorStop(1, "#79c82a");
+      ctx.strokeStyle = wg;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+
+      // Glossy piped ridge crest
+      ctx.strokeStyle = "rgba(238, 255, 206, 0.85)";
+      ctx.lineWidth = Math.max(1.6, w * 0.24);
+      ctx.beginPath();
+      ctx.moveTo(p0.x - 0.5, p0.y - w * 0.22);
+      ctx.lineTo(pt.x - 0.5, pt.y - w * 0.22);
+      ctx.stroke();
+    } else if (pour.type === "sesame") {
+      // 4-layer rich velvety Beijing 二八 sesame paste ribbon + gravity drips + toasted sesame!
+      ctx.strokeStyle = "rgba(56, 26, 8, 0.42)";
+      ctx.lineWidth = w + 3.8;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y + 3.2);
+      ctx.lineTo(pt.x, pt.y + 3.2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#8c5120";
+      ctx.lineWidth = w + 1.8;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+
+      const sg = ctx.createLinearGradient(p0.x, p0.y - w * 0.5, pt.x, pt.y + w * 0.5);
+      sg.addColorStop(0, "#d89d55");
+      sg.addColorStop(0.55, "#c1823c");
+      sg.addColorStop(1, "#a76929");
+      ctx.strokeStyle = sg;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+
+      // Silky nutty gloss highlight
+      ctx.strokeStyle = "rgba(255, 245, 220, 0.68)";
+      ctx.lineWidth = Math.max(1.8, w * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y - w * 0.22);
+      ctx.lineTo(pt.x, pt.y - w * 0.22);
+      ctx.stroke();
+
+      // Occasional thick gravity drip
+      if (pt.dripLen > 0) {
+        const dw = Math.max(4.5, w * 0.42);
+        ctx.strokeStyle = "#8c5120";
+        ctx.lineWidth = dw + 1.6;
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y + 1.5);
+        ctx.lineTo(pt.x, pt.y + pt.dripLen);
+        ctx.stroke();
+        ctx.strokeStyle = "#c98b44";
+        ctx.lineWidth = dw;
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y + 1.5);
+        ctx.lineTo(pt.x, pt.y + pt.dripLen);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255, 246, 224, 0.8)";
+        ctx.beginPath();
+        ctx.arc(pt.x - 0.8, pt.y + pt.dripLen - 1, dw * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Embedded toasted white sesame seed
+      if (idx % 2 === 0) {
+        ctx.save();
+        ctx.translate((p0.x + pt.x) * 0.5 + (Math.random() - 0.5) * 4, (p0.y + pt.y) * 0.5 + (Math.random() - 0.5) * 3);
+        ctx.rotate(Math.random() * Math.PI);
+        ctx.fillStyle = "#fff5d6";
+        ctx.strokeStyle = "#7a4618";
+        ctx.lineWidth = 0.65;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 2.5 * SCALE, 1.3 * SCALE, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _drawHouttuyniaPiece(ctx, item, x, y, rot, scale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(scale, scale);
+
+    if (item.kind === "root") {
+      const hw = item.len * 0.5;
+      const hh = item.wid * 0.5;
+      ctx.fillStyle = "rgba(32, 24, 12, 0.30)";
+      ctx.beginPath();
+      ctx.roundRect(-hw + 0.8, -hh + 1.4, item.len, item.wid, hh);
+      ctx.fill();
+
+      const rg = ctx.createLinearGradient(0, -hh, 0, hh);
+      rg.addColorStop(0, "#f5f8eb");
+      rg.addColorStop(1, "#d5e4b8");
+      ctx.fillStyle = rg;
+      ctx.strokeStyle = "#6e824c";
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.roundRect(-hw, -hh, item.len, item.wid, hh);
+      ctx.fill();
+      ctx.stroke();
+
+      // Signature reddish-brown houttuynia node band!
+      ctx.fillStyle = "#9e533e";
+      ctx.fillRect(-1.1 * SCALE, -hh + 0.3, 2.2 * SCALE, item.wid - 0.6);
+
+      ctx.fillStyle = "#fffef6";
+      ctx.beginPath();
+      ctx.ellipse(-hw + 1.0, 0, 1.1, hh * 0.68, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const r = item.len * 0.56;
+      ctx.fillStyle = "rgba(18, 38, 22, 0.28)";
+      ctx.beginPath();
+      for (let v = 0; v < 5; v++) {
+        const a = (v / 5) * Math.PI * 2 + item.seed;
+        const rad = r * (0.72 + 0.34 * Math.sin(v * 2.1 + item.seed));
+        const px = Math.cos(a) * rad + 0.9;
+        const py = Math.sin(a) * rad * 0.72 + 1.2;
+        if (v === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = item.leafColor;
+      ctx.beginPath();
+      for (let v = 0; v < 5; v++) {
+        const a = (v / 5) * Math.PI * 2 + item.seed;
+        const rad = r * (0.72 + 0.34 * Math.sin(v * 2.1 + item.seed));
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad * 0.72;
+        if (v === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(214, 250, 224, 0.58)";
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.42, 0);
+      ctx.lineTo(r * 0.38, 0);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  _drawSuansunStrip(ctx, item, x, y, rot, scale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(scale, scale);
+
+    const hl = item.len * 0.5;
+    const c = item.curve;
+
+    // Contact shadow
+    ctx.strokeStyle = "rgba(52, 16, 6, 0.34)";
+    ctx.lineWidth = item.wid + 1.6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-hl + 1, 1.4);
+    ctx.quadraticCurveTo(0 + 1, c + 1.4, hl + 1, 1.4);
+    ctx.stroke();
+
+    // Chili-oil coated border
+    ctx.strokeStyle = "#cc4218";
+    ctx.lineWidth = item.wid + 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-hl, 0);
+    ctx.quadraticCurveTo(0, c, hl, 0);
+    ctx.stroke();
+
+    // Golden-amber crispy bamboo shoot body
+    ctx.strokeStyle = "#f2c15a";
+    ctx.lineWidth = item.wid;
+    ctx.beginPath();
+    ctx.moveTo(-hl, 0);
+    ctx.quadraticCurveTo(0, c, hl, 0);
+    ctx.stroke();
+
+    // Wet oil glint filament
+    ctx.strokeStyle = "rgba(255, 248, 220, 0.78)";
+    ctx.lineWidth = Math.max(0.7, item.wid * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(-hl * 0.7, -item.wid * 0.18);
+    ctx.quadraticCurveTo(0, c - item.wid * 0.18, hl * 0.7, -item.wid * 0.18);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  _drawPopRockCrystal(ctx, item, x, y, rot, scale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(scale, scale);
+
+    const r = item.size;
+    // Soft shadow
+    ctx.fillStyle = "rgba(18, 8, 24, 0.34)";
+    ctx.beginPath();
+    ctx.moveTo(1, -r + 1.2);
+    ctx.lineTo(r * 0.85 + 1, 0.8);
+    ctx.lineTo(0.8, r * 0.9 + 1.2);
+    ctx.lineTo(-r * 0.85 + 1, 0.8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Faceted translucent neon crystal body
+    ctx.fillStyle = item.color;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r * 0.85, -r * 0.12);
+    ctx.lineTo(r * 0.45, r * 0.88);
+    ctx.lineTo(-r * 0.72, r * 0.56);
+    ctx.lineTo(-r * 0.86, -r * 0.32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Razor crystal glint
+    ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+    ctx.beginPath();
+    ctx.arc(-r * 0.22, -r * 0.25, Math.max(0.7, r * 0.26), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  _drawSaucePours(ctx) {
+    if (!this.saucePours || this.saucePours.length === 0) return;
+
+    for (const pour of this.saucePours) {
+      const tf = this._getDishTransform(pour.dishIndex);
+      if (tf.alpha <= 0.05) continue;
+
+      if (pour.items) {
+        // Tumbling airborne particles (houttuynia / suansun / poprocks)
+        const workScale = tf.drawSize / WORK_SIZE;
+        for (const item of pour.items) {
+          if (item.stamped) continue;
+          const localT = (pour.t - item.delay) / Math.max(0.18, 1 - item.delay);
+          if (localT < 0 || localT >= 1) continue;
+          const ease = localT * localT;
+          const land = this._workToLogical(pour.dishIndex, item.x, item.y);
+          const startY = tf.cy - 210;
+          const curX = land.x + Math.sin(localT * Math.PI) * 14 * (Math.floor(item.seed) % 2 === 0 ? 1 : -1);
+          const curY = lerp(startY, land.y, ease);
+          const spin = item.rot + (1 - localT) * 3.8;
+          const sc = workScale * (1.26 - ease * 0.26);
+
+          if (pour.type === "houttuynia") {
+            this._drawHouttuyniaPiece(ctx, item, curX, curY, spin, sc);
+          } else if (pour.type === "suansun") {
+            if (item.kind === "oilPool") {
+              ctx.save();
+              ctx.fillStyle = "rgba(224, 58, 18, 0.88)";
+              ctx.beginPath();
+              ctx.arc(curX, curY, 4.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            } else {
+              this._drawSuansunStrip(ctx, item, curX, curY, spin, sc);
+            }
+          } else if (pour.type === "poprocks") {
+            this._drawPopRockCrystal(ctx, item, curX, curY, spin, sc * 1.15);
+          }
+        }
+        continue;
+      }
+
+      // Pouring liquid/paste stream from above into current landing point (wasabi / sesame)
+      const pts = pour.pts;
+      if (!pts || pts.length === 0) continue;
+      const curIdx = clamp(Math.floor(pour.t * (pts.length - 1)), 0, pts.length - 1);
+      const curPt = pts[curIdx];
+      const hit = this._workToLogical(pour.dishIndex, curPt.x, curPt.y);
+      const spoutX = hit.x + Math.sin(this.time * 12) * 5 - 10;
+      const spoutY = tf.cy - 210;
+      const fade = pour.t > 0.84 ? clamp(1 - (pour.t - 0.84) / 0.16, 0, 1) : 1;
+
+      const isWasabi = pour.type === "wasabi";
+      const streamW = isWasabi ? 9.5 : 13.5;
+      const outerCol = isWasabi ? "#569c1c" : "#8c5120";
+      const bodyCol = isWasabi ? "#9ce848" : "#c98b44";
+      const glintCol = isWasabi ? "#f2ffdc" : "rgba(255, 245, 220, 0.82)";
+
+      ctx.save();
+      ctx.globalAlpha = fade * 0.94;
+      ctx.lineCap = "round";
+
+      ctx.strokeStyle = outerCol;
+      ctx.lineWidth = streamW + 2.5;
+      ctx.beginPath();
+      ctx.moveTo(spoutX, spoutY);
+      ctx.quadraticCurveTo((spoutX + hit.x) * 0.5 + 8, (spoutY + hit.y) * 0.5, hit.x, hit.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = bodyCol;
+      ctx.lineWidth = streamW;
+      ctx.beginPath();
+      ctx.moveTo(spoutX, spoutY);
+      ctx.quadraticCurveTo((spoutX + hit.x) * 0.5 + 8, (spoutY + hit.y) * 0.5, hit.x, hit.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = glintCol;
+      ctx.lineWidth = Math.max(2, streamW * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(spoutX - 1.5, spoutY);
+      ctx.quadraticCurveTo((spoutX + hit.x) * 0.5 + 6.5, (spoutY + hit.y) * 0.5, hit.x - 1.5, hit.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  _drawSauceWisps(ctx) {
+    if (!this.sauceWisps || this.sauceWisps.length === 0) return;
+    ctx.save();
+    ctx.lineCap = "round";
+    for (const w of this.sauceWisps) {
+      const p = w.t / w.dur;
+      const alpha = Math.sin(p * Math.PI) * 0.42;
+      if (alpha <= 0.01) continue;
+
+      const baseY = w.y - p * 95;
+      ctx.beginPath();
+      for (let s = 0; s <= 10; s++) {
+        const u = s / 10;
+        const wx = w.x + Math.sin(u * Math.PI * 2.4 + this.time * 5 + w.phase) * w.amp * (0.5 + 0.5 * u);
+        const wy = baseY - u * 44;
+        if (s === 0) ctx.moveTo(wx, wy);
+        else ctx.lineTo(wx, wy);
+      }
+      ctx.strokeStyle = `rgba(218, 245, 134, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 168, 92, ${(alpha * 0.65).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // ===========================================================================
@@ -924,6 +1655,7 @@ export class FeastEngine {
       progress: clamp(1 - rem, 0, 1),
       cleared: Boolean(ds?.cleared),
       started: Boolean(ds && ds.bites > 0),
+      appliedSauces: ds && ds.appliedSauces ? [...ds.appliedSauces] : [],
     };
   }
 
@@ -1249,6 +1981,76 @@ export class FeastEngine {
         sw.seed = Math.random() * Math.PI * 2;
       }
     }
+
+    // 12. Advance animated sauce pours & stamp landed steps clipped cleanly to remaining food!
+    for (let i = this.saucePours.length - 1; i >= 0; i--) {
+      const pour = this.saucePours[i];
+      const ds = this.dishStates[pour.dishIndex];
+      pour.t += rd / pour.dur;
+      let stampedAny = false;
+
+      if (ds && !ds.cleared) {
+        if (pour.items) {
+          for (const item of pour.items) {
+            if (!item.stamped && pour.t >= 0.96 * (item.delay + (1 - item.delay) * 0.92)) {
+              item.stamped = true;
+              this._stampSauceItem(ds, pour, item);
+              stampedAny = true;
+            }
+          }
+        } else if (pour.pts) {
+          const targetIdx = Math.min(pour.pts.length - 1, Math.floor(pour.t * pour.pts.length));
+          while (pour.stampedIdx < targetIdx) {
+            pour.stampedIdx += 1;
+            this._stampSauceRibbonStep(ds, pour, pour.stampedIdx);
+            stampedAny = true;
+          }
+        }
+        if (stampedAny) {
+          pruneSauceLayer(ds);
+        }
+      }
+
+      if (pour.t >= 1.05) {
+        if (ds && !ds.cleared) {
+          if (pour.items) {
+            for (const item of pour.items) {
+              if (!item.stamped) {
+                item.stamped = true;
+                this._stampSauceItem(ds, pour, item);
+                stampedAny = true;
+              }
+            }
+          } else if (pour.pts) {
+            while (pour.stampedIdx < pour.pts.length - 1) {
+              pour.stampedIdx += 1;
+              this._stampSauceRibbonStep(ds, pour, pour.stampedIdx);
+              stampedAny = true;
+            }
+          }
+          if (stampedAny) pruneSauceLayer(ds);
+        }
+        this.saucePours.splice(i, 1);
+      }
+    }
+
+    // 13. Advance playful aroma wisps & live crackling Pop-Rock surface glints
+    for (let i = this.sauceWisps.length - 1; i >= 0; i--) {
+      this.sauceWisps[i].t += rd;
+      if (this.sauceWisps[i].t >= this.sauceWisps[i].dur) {
+        this.sauceWisps.splice(i, 1);
+      }
+    }
+    for (let i = 0; i < this.dishStates.length; i++) {
+      const ds = this.dishStates[i];
+      if (!ds || !ds.activePopRocks || ds.activePopRocks.length === 0) continue;
+      for (let j = ds.activePopRocks.length - 1; j >= 0; j--) {
+        ds.activePopRocks[j].life -= rd;
+        if (ds.activePopRocks[j].life <= 0) {
+          ds.activePopRocks.splice(j, 1);
+        }
+      }
+    }
   }
 
   // ===========================================================================
@@ -1315,7 +2117,9 @@ export class FeastEngine {
         }
       }
 
-      // 5. Flying Empty Plates & Bamboo Skewers arcing to Clean-Plate Tower
+      // 5. Airborne Seasoning Pours & Playful Aroma Wisps + Flying Plates/Skewers
+      this._drawSaucePours(ctx);
+      this._drawSauceWisps(ctx);
       this._drawFlyingProps(ctx);
 
       // 6. Delicate Rising Hot Steam (anchored tightly to fresh hot cross-sections; OFF on tanghulu!)
@@ -1677,8 +2481,8 @@ export class FeastEngine {
 
     // 5. Brief micro-hint beneath the lower arc tip until first Perfect big bite
     if (!this.hasPerfectBite && !isSoft) {
-      const hintX = ARC_CX + Math.cos(maxA) * R + 6;
-      const hintY = ARC_CY + Math.sin(maxA) * R + 22;
+      const hintX = Math.min(478, ARC_CX + Math.cos(maxA) * R + 6);
+      const hintY = ARC_CY + Math.sin(maxA) * R + 24;
       ctx.font = '800 12.5px "PingFang SC", system-ui, -apple-system, sans-serif';
       ctx.textAlign = "center";
       ctx.fillStyle = sweet ? "#ffffff" : "#ffe066";
@@ -2088,6 +2892,33 @@ export class FeastEngine {
     ctx.rotate(tf.rotRad);
     if (!isClearedNonFoil) {
       ctx.drawImage(ds.dishCanvas, -half, -half, tf.drawSize, tf.drawSize);
+    }
+
+    // Persistent curated seasoning toppings (clipped strictly to remaining edible food!)
+    if (!ds.cleared && ds.sauceCanvas) {
+      ctx.drawImage(ds.sauceCanvas, -half, -half, tf.drawSize, tf.drawSize);
+    }
+
+    // Live crackling Pop-Rocks sparkles dancing right on top of remaining food!
+    if (!ds.cleared && ds.activePopRocks && ds.activePopRocks.length > 0) {
+      const workScale = tf.drawSize / WORK_SIZE;
+      ctx.save();
+      ctx.translate(-half, -half);
+      ctx.scale(workScale, workScale);
+      for (let p = 0; p < ds.activePopRocks.length; p++) {
+        const pr = ds.activePopRocks[p];
+        const pulse = Math.sin(this.time * pr.freq + pr.phase);
+        if (pulse < 0.25) continue;
+        const fade = clamp(pr.life / 0.45, 0, 1);
+        const hop = (pulse - 0.25) * 4.5 * SCALE;
+        const r = pr.size * (0.9 + pulse * 0.85);
+        ctx.save();
+        ctx.globalAlpha = fade * (0.55 + pulse * 0.45);
+        this._drawFourPointStar(ctx, pr.x, pr.y - hop, r * 1.45, "#ffffff");
+        this._drawFourPointStar(ctx, pr.x, pr.y - hop, r * 0.9, pr.color);
+        ctx.restore();
+      }
+      ctx.restore();
     }
 
     if (ds.cracksCanvas && !ds.cleared) {
@@ -2532,10 +3363,17 @@ export class FeastEngine {
         ctx.beginPath();
         ctx.arc(-p.size * 0.3, -p.size * 0.3, p.size * 0.28, 0, Math.PI * 2);
         ctx.fill();
-      } else if (p.kind === "iceCrystal" || p.kind === "goldSpark") {
+      } else if (p.kind === "iceCrystal" || p.kind === "goldSpark" || p.kind === "zingSpark" || p.kind === "popSpark") {
         ctx.rotate(p.rot);
         const s = p.size;
-        ctx.fillStyle = p.kind === "iceCrystal" ? "rgba(186, 246, 255, 0.92)" : "rgba(255, 224, 128, 0.95)";
+        ctx.fillStyle =
+          p.kind === "iceCrystal"
+            ? "rgba(186, 246, 255, 0.92)"
+            : p.kind === "zingSpark"
+            ? "rgba(196, 255, 134, 0.92)"
+            : p.kind === "popSpark"
+            ? p.color || "#ff85c8"
+            : "rgba(255, 224, 128, 0.95)";
         ctx.beginPath();
         ctx.moveTo(0, -s);
         ctx.lineTo(s * 0.55, 0);

@@ -7,6 +7,8 @@
 
 import {
   DISHES,
+  SAUCES,
+  SAUCE_COMBOS,
   GAME_CONFIG,
   RESULT_TITLES,
   NEXT_EPISODES,
@@ -46,10 +48,82 @@ const clearMainEl = $("#clear-main");
 const clearSubEl = $("#clear-sub");
 const clearHintEl = $("#clear-hint");
 
-// Bottom-right iced cola button
+// Bottom seasoning toolbar & iced cola button
+const sauceDockEl = $("#sauce-dock");
+const sauceStatusEl = $("#sauce-status");
 const colaBtnEl = $("#cola-btn");
 const colaRingEl = $("#cola-ring");
 const colaTagEl = $("#cola-tag");
+
+// Hand-crafted food-illustration inline SVGs for the 5 curated seasonings (crisp at all DPIs!)
+const SAUCE_SVGS = {
+  // 1) 折耳根: crossed pale-celadon root segments with reddish-brown nodes + emerald heart leaves
+  houttuynia: `<svg class="sauce-ico" viewBox="0 0 36 36" aria-hidden="true">
+    <path d="M18 16 C12 9 7 12 9 18 C11 22 16 21 18 16Z" fill="#2d8a5b" stroke="#184d32" stroke-width="1"/>
+    <path d="M18 15 C24 7 29 10 27 17 C25 21 20 20 18 15Z" fill="#44b578" stroke="#184d32" stroke-width="1"/>
+    <path d="M18 14 C16 6 20 4 22 9 C23 12 20 15 18 14Z" fill="#67d495" stroke="#1f5e3e" stroke-width="0.9"/>
+    <g transform="translate(18 22) rotate(-22)">
+      <rect x="-11" y="-3.2" width="22" height="6.4" rx="3.2" fill="#eef4dc" stroke="#6c8248" stroke-width="1"/>
+      <rect x="-1.4" y="-3.1" width="2.8" height="6.2" fill="#a2543d"/>
+      <ellipse cx="-9.5" cy="0" rx="1.4" ry="2.2" fill="#fffdf4"/>
+    </g>
+    <g transform="translate(19 25) rotate(26)">
+      <rect x="-9.5" y="-2.8" width="19" height="5.6" rx="2.8" fill="#e5f0cb" stroke="#6c8248" stroke-width="1"/>
+      <rect x="-1.2" y="-2.7" width="2.4" height="5.4" fill="#9c4b35"/>
+      <ellipse cx="8.2" cy="0" rx="1.2" ry="1.9" fill="#fffdf4"/>
+    </g>
+  </svg>`,
+
+  // 2) 爆酸笋: golden pickled bamboo shoot shreds bathed in glowing crimson chili oil + white sesame
+  suansun: `<svg class="sauce-ico" viewBox="0 0 36 36" aria-hidden="true">
+    <ellipse cx="18" cy="24" rx="13" ry="7" fill="rgba(218, 44, 16, 0.78)" stroke="#ff8647" stroke-width="1"/>
+    <path d="M8 22 Q18 12 28 21" fill="none" stroke="#c83d14" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M8 22 Q18 12 28 21" fill="none" stroke="#f5c65b" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M10 26 Q19 18 27 25" fill="none" stroke="#c83d14" stroke-width="4.8" stroke-linecap="round"/>
+    <path d="M10 26 Q19 18 27 25" fill="none" stroke="#ffda75" stroke-width="3" stroke-linecap="round"/>
+    <path d="M12 16 Q19 9 25 15" fill="none" stroke="#c83d14" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M12 16 Q19 9 25 15" fill="none" stroke="#f2ba49" stroke-width="2.6" stroke-linecap="round"/>
+    <ellipse cx="15" cy="22" rx="1.7" ry="1" fill="#fff4cf" transform="rotate(-20 15 22)"/>
+    <ellipse cx="22" cy="24" rx="1.6" ry="0.9" fill="#fff4cf" transform="rotate(18 22 24)"/>
+    <path d="M12 9 Q10 6.5 13 4.5" fill="none" stroke="#d4f788" stroke-width="1.4" stroke-linecap="round" opacity="0.88"/>
+    <path d="M23 8.5 Q25 6 22 4" fill="none" stroke="#d4f788" stroke-width="1.4" stroke-linecap="round" opacity="0.88"/>
+  </svg>`,
+
+  // 3) 青芥末: sculpted glossy 3D emerald-lime piped wasabi swirl mound + zing sparkle
+  wasabi: `<svg class="sauce-ico" viewBox="0 0 36 36" aria-hidden="true">
+    <ellipse cx="18" cy="26.5" rx="12" ry="4.5" fill="#417a14"/>
+    <path d="M8 25 C8 19 28 19 28 25 C28 29 8 29 8 25Z" fill="#78c92a" stroke="#458214" stroke-width="1.1"/>
+    <path d="M10.5 21.5 C10.5 16 25.5 16 25.5 21.5 C25.5 24.8 10.5 24.8 10.5 21.5Z" fill="#95e242" stroke="#4e8f18" stroke-width="1"/>
+    <path d="M13.5 17.5 C13.5 12.5 22.5 12.5 22.5 17.5 C22.5 20.2 13.5 20.2 13.5 17.5Z" fill="#aef05d" stroke="#5ca31f" stroke-width="0.9"/>
+    <path d="M16.5 14 C16.5 9.5 19.8 8 21.5 10.8 C20 12.5 19.5 14.5 16.5 14Z" fill="#c7f984" stroke="#5ca31f" stroke-width="0.8"/>
+    <path d="M12.5 24.5 Q18 22.5 23.5 24.2" fill="none" stroke="#ebffd0" stroke-width="1.4" stroke-linecap="round" opacity="0.85"/>
+    <path d="M27.5 8 L28.4 10.4 L30.8 11.3 L28.4 12.2 L27.5 14.6 L26.6 12.2 L24.2 11.3 L26.6 10.4 Z" fill="#e6ffb8"/>
+  </svg>`,
+
+  // 4) 老麻酱: velvety caramel-amber sesame sauce pool & swirl dotted with toasted sesame seeds
+  sesame: `<svg class="sauce-ico" viewBox="0 0 36 36" aria-hidden="true">
+    <path d="M6.5 22 C6 15.5 13 11 20.5 12 C27.5 12.8 30.5 18 29 23.5 C27.5 28.5 19 30 12.5 28.5 C8 27.5 6.8 25 6.5 22Z" fill="#9a5c24" stroke="#5c300f" stroke-width="1.2"/>
+    <path d="M8.2 21.2 C8 16 14 12.5 20.2 13.4 C26 14.2 28.5 18.2 27.2 22.6 C26 26.8 18.5 28.2 13.2 26.8 C9.5 25.8 8.3 23.8 8.2 21.2Z" fill="#cf9149"/>
+    <path d="M12.5 20 C13.5 16.2 21.5 15.5 23.5 19 C25 21.8 19.5 25 14.8 23.2 C12.5 22.2 14.8 18.8 18.5 19.5" fill="none" stroke="#f5deb0" stroke-width="2" stroke-linecap="round" opacity="0.86"/>
+    <path d="M18 6.5 Q20 10.5 18 14.5" fill="none" stroke="#c8873d" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M17.3 7 Q19 10.5 17.5 13.8" fill="none" stroke="#f7e3bb" stroke-width="1.3" stroke-linecap="round"/>
+    <ellipse cx="12.5" cy="24.5" rx="1.6" ry="0.95" fill="#fff6da" transform="rotate(-25 12.5 24.5)"/>
+    <ellipse cx="23.5" cy="22.8" rx="1.6" ry="0.95" fill="#fff6da" transform="rotate(20 23.5 22.8)"/>
+    <ellipse cx="21.5" cy="16.2" rx="1.5" ry="0.9" fill="#fff6da" transform="rotate(-12 21.5 16.2)"/>
+  </svg>`,
+
+  // 5) 跳跳糖: vibrant neon multicolor popping candy crystals + crisp starburst pop sparks
+  poprocks: `<svg class="sauce-ico" viewBox="0 0 36 36" aria-hidden="true">
+    <polygon points="11,15 16,13 18,19 13,22 9,19" fill="#ff5ca8" stroke="#fff0f8" stroke-width="0.9"/>
+    <polygon points="21,14 27,15 28,21 22,23 19,18" fill="#46e3ff" stroke="#ecfcff" stroke-width="0.9"/>
+    <polygon points="15,21 21,21 23,27 17,29 13,26" fill="#ffe05c" stroke="#fffbe0" stroke-width="0.9"/>
+    <polygon points="8,23 13,23 14,28 9,29 6,26" fill="#c084fc" stroke="#f5ecff" stroke-width="0.9"/>
+    <polygon points="24,22 29,23 30,27 25,29 22,26" fill="#7cf572" stroke="#eeffea" stroke-width="0.9"/>
+    <path d="M18 5.5 L19.1 8.8 L22.4 9.9 L19.1 11 L18 14.3 L16.9 11 L13.6 9.9 L16.9 8.8 Z" fill="#fff8c8"/>
+    <path d="M8.5 8 L9.2 10 L11.2 10.7 L9.2 11.4 L8.5 13.4 L7.8 11.4 L5.8 10.7 L7.8 10 Z" fill="#ff9ed2"/>
+    <path d="M27.5 7.5 L28.2 9.4 L30.1 10.1 L28.2 10.8 L27.5 12.7 L26.8 10.8 L24.9 10.1 L26.8 9.4 Z" fill="#9ef6ff"/>
+  </svg>`,
+};
 
 // Compact 3-button toolbar
 const soundBtnEl = $("#btn-sound");
@@ -94,6 +168,8 @@ let rafId = null;
 let lastFrameTime = 0;
 let isPausedByVisibility = false;
 let pendingModalTimer = null;
+let pendingArmedSauceTimer = null;
+const sauceButtons = new Map();
 
 function createInitialState() {
   return {
@@ -109,6 +185,12 @@ function createInitialState() {
     feverCount: 0,
     spicyLockLeft: 0,
     colaCharges: GAME_CONFIG.colaCharges ?? 3,
+    // Curated seasoning state
+    armedSauceId: null, // Selected while in Table View -> auto-pours when entering a dish!
+    activeSauceId: null,
+    activeSauceMult: 1,
+    usedSauceIds: new Set(),
+    triggeredComboBadges: new Set(),
     clearedOverlay: null, // { dishIndex, bites, quote, allCleared, shownAt }
     // Hold-to-stretch (Cold Noodle) & Hold-to-slurp (Squid) state
     holdingDish: false,
@@ -132,6 +214,86 @@ function clearPendingModalTimer() {
   if (pendingModalTimer !== null) {
     clearTimeout(pendingModalTimer);
     pendingModalTimer = null;
+  }
+}
+
+function clearPendingArmedSauceTimer() {
+  if (pendingArmedSauceTimer !== null) {
+    clearTimeout(pendingArmedSauceTimer);
+    pendingArmedSauceTimer = null;
+  }
+}
+
+function announceSauceStatus(msg) {
+  if (sauceStatusEl) {
+    sauceStatusEl.textContent = msg;
+  }
+}
+
+// Build bottom curated seasoning toolbar (with Modern Web Guidance roving-tabindex fallback!)
+function buildSauceDock() {
+  if (!sauceDockEl) return;
+  sauceDockEl.innerHTML = "";
+  sauceButtons.clear();
+
+  const items = [];
+  SAUCES.forEach((sauce) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sauce-btn";
+    btn.dataset.sauceId = sauce.id;
+    btn.style.setProperty("--sauce-accent", sauce.accent);
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-label", `撒上${sauce.name}（${sauce.tag}）`);
+    btn.title = `${sauce.name} · ${sauce.tag}`;
+    btn.innerHTML = `
+      <span class="sauce-pip" aria-hidden="true"></span>
+      ${SAUCE_SVGS[sauce.id] || ""}
+      <span class="sauce-name">${sauce.shortName}</span>
+    `;
+
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      btn.focus({ preventScroll: true });
+      handleSauceTap(sauce, btn);
+    });
+
+    // Keyboard activation (Enter / Space triggers click with detail === 0)
+    btn.addEventListener("click", (e) => {
+      if (e.detail !== 0) return;
+      e.stopPropagation();
+      handleSauceTap(sauce, btn);
+    });
+
+    sauceDockEl.appendChild(btn);
+    sauceButtons.set(sauce.id, btn);
+    items.push(btn);
+  });
+
+  // Roving tabindex fallback ONLY when native focusgroup is unsupported
+  if (!("focusGroup" in HTMLElement.prototype) && items.length > 0) {
+    items.forEach((b, i) => (b.tabIndex = i === 0 ? 0 : -1));
+    sauceDockEl.addEventListener("focusin", ({ target }) => {
+      if (items.includes(target)) {
+        items.forEach((b) => (b.tabIndex = b === target ? 0 : -1));
+      }
+    });
+    sauceDockEl.addEventListener("keydown", (e) => {
+      const idx = items.indexOf(document.activeElement);
+      if (idx < 0) return;
+      const rtl = getComputedStyle(sauceDockEl).direction === "rtl";
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + (rtl ? -1 : 1) + items.length) % items.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx + (rtl ? 1 : -1) + items.length) % items.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = items.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        items.forEach((b, i) => (b.tabIndex = i === nextIdx ? 0 : -1));
+        items[nextIdx].focus();
+      }
+    });
   }
 }
 
@@ -168,11 +330,12 @@ function syncUi() {
   setToggleVisibility(backBtnEl, showBack);
   backBtnEl.tabIndex = showBack ? 0 : -1;
 
-  // 3. Close-Up Minimalist Opening Dish Header (fades cleanly on first bite!)
+  // 3. Close-Up Minimalist Opening Dish Header (fades cleanly on first bite or first seasoning pour!)
+  const hasDishActivity = Boolean(dishState && (dishState.started || (dishState.appliedSauces?.length || 0) > 0));
   const isUntouchedCloseup = Boolean(
     inCloseup &&
       dishState &&
-      !dishState.started &&
+      !hasDishActivity &&
       !dishState.cleared &&
       !state.holdingDish &&
       !state.clearedOverlay &&
@@ -198,7 +361,7 @@ function syncUi() {
   captionTableEl.classList.toggle("is-visible", showTableCue);
   captionTableEl.classList.toggle("is-dimmed", showTableDimCue);
   captionTableEl.setAttribute("aria-hidden", String(!showTableCue && !showTableDimCue));
-  captionTableEl.textContent = "轻点任意菜品 · 推近开吃";
+  captionTableEl.textContent = "轻点菜品开吃 · 下方调味随便撒";
 
   if (dishState) {
     guideMainEl.textContent = MODE_GUIDE_MAIN[dishState.mode] || "点哪里，啃哪里";
@@ -229,17 +392,29 @@ function syncUi() {
     : superUrge
     ? "长按暴走!"
     : `长按解腻×${state.colaCharges}`;
+
+  // 7. Bottom Curated Seasoning Toolbar States (aria-pressed + per-dish applied pips)
+  const appliedSet = new Set(dishState?.appliedSauces || []);
+  const selectedId = inCloseup && !state.clearedOverlay ? state.activeSauceId : state.armedSauceId;
+  const disableSauces = state.phase === "ended" || state.phase === "timeout_prompt";
+  sauceButtons.forEach((btn, id) => {
+    btn.setAttribute("aria-pressed", String(selectedId === id));
+    btn.classList.toggle("is-applied", inCloseup && appliedSet.has(id));
+    btn.disabled = disableSauces;
+  });
 }
 
 // === Session Lifecycle ===
 function startSession() {
   clearPendingModalTimer();
+  clearPendingArmedSauceTimer();
   audio.stopSlurp();
   state = createInitialState();
   engine.resetVisuals();
   colaRingEl.style.setProperty("--p", "0");
   colaBtnEl.classList.remove("is-holding");
   canvas.style.cursor = "default";
+  announceSauceStatus("");
 
   if (timeoutDialog.open) timeoutDialog.close();
   if (resultDialog.open) resultDialog.close();
@@ -252,6 +427,93 @@ function ensureStartedOnFirstInput() {
   if (state.phase === "ready") {
     state.phase = "playing";
   }
+}
+
+// === Curated Seasonings: Table Arming, Close-Up Pouring & Hidden Viral Combos ===
+function applySauceOnActiveDish(sauce) {
+  if (engine.cameraMode !== "closeup" || engine.activeDishIndex < 0) return false;
+  if (state.phase === "ended" || state.phase === "timeout_prompt" || state.clearedOverlay) return false;
+
+  const dishIndex = engine.activeDishIndex;
+  const dish = DISHES[dishIndex];
+  const res = engine.applySauceToDish(dishIndex, sauce);
+  if (!res) return false;
+
+  state.activeSauceId = sauce.id;
+  state.activeSauceMult = Math.max(state.activeSauceMult, sauce.scoreMult);
+  state.usedSauceIds.add(sauce.id);
+
+  // Instant flavor pour score + dish best-match bonus!
+  const isBestMatch = Boolean(dish?.bestSauces?.includes(sauce.id));
+  let pourBonus = res.wasAlreadyApplied ? 50 : 120;
+  if (!res.wasAlreadyApplied && isBestMatch) pourBonus += 180;
+  state.score += pourBonus;
+
+  // Apply seasoning heat delta (cooling sauces like 老麻酱/跳跳糖 soothe heat; hot sauces gently build heat!)
+  if (sauce.heatDelta < 0) {
+    state.heat = Math.max(0, state.heat + sauce.heatDelta);
+    engine.heat = state.heat;
+  } else if (state.feverLeft <= 0) {
+    const inGrace = state.elapsed < (GAME_CONFIG.gracePeriodSeconds ?? 8);
+    addHeat(sauce.heatDelta * (inGrace ? 0.4 : 1));
+  }
+
+  // Check Hidden Viral Combo Synergies!
+  let triggeredCombo = null;
+  for (const combo of SAUCE_COMBOS) {
+    if (res.triggeredCombos.has(combo.id)) continue;
+    const reqOk = combo.requires ? combo.requires.every((id) => res.appliedIds.includes(id)) : false;
+    const minOk = combo.minUnique ? res.appliedCount >= combo.minUnique : false;
+    if (reqOk || minOk) {
+      res.triggeredCombos.add(combo.id);
+      state.score += combo.bonus;
+      state.triggeredComboBadges.add(combo.badge);
+      triggeredCombo = combo;
+      break;
+    }
+  }
+
+  const cl = dish?.closeupLayout || { cx: 236, cy: 444 };
+  if (triggeredCombo) {
+    audio.playSauceCombo();
+    engine.addSfxPopup(triggeredCombo.title, cl.cx, cl.cy - 108, triggeredCombo.color, 27, triggeredCombo.sub);
+    announceSauceStatus(`触发隐藏组合：${triggeredCombo.title} ${triggeredCombo.sub}`);
+  } else {
+    const note = isBestMatch && !res.wasAlreadyApplied
+      ? `✨ 绝配！+${pourBonus}`
+      : sauce.pourNotes[Math.floor(Math.random() * sauce.pourNotes.length)];
+    engine.addSfxPopup(sauce.sfxWord, cl.cx, cl.cy - 98, sauce.highlight || "#ffe066", 24, note);
+    announceSauceStatus(`已撒上${sauce.name}，${note}`);
+  }
+
+  syncUi();
+  return true;
+}
+
+function handleSauceTap(sauce, btnEl) {
+  if (state.phase === "ended" || state.phase === "timeout_prompt") return;
+  ensureStartedOnFirstInput();
+
+  if (btnEl) {
+    btnEl.classList.remove("pop");
+    void btnEl.offsetWidth;
+    btnEl.classList.add("pop");
+  }
+
+  audio.playSauceSplash(sauce.id);
+
+  // If currently in Close-Up on an uneaten dish -> pour immediately onto the dish!
+  if (engine.cameraMode === "closeup" && engine.activeDishIndex >= 0 && !state.clearedOverlay) {
+    applySauceOnActiveDish(sauce);
+    return;
+  }
+
+  // Otherwise (Table View or cleared overlay) -> arm seasoning so it auto-pours on the next dish!
+  state.armedSauceId = sauce.id;
+  state.usedSauceIds.add(sauce.id);
+  engine.triggerTableSauceArmVisual(sauce);
+  announceSauceStatus(`已备好${sauce.name}，点选任意菜品即可自动撒料`);
+  syncUi();
 }
 
 // === Heat, Precision Timing & 5-Mode Biting ===
@@ -290,7 +552,8 @@ function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, a
   const heatBonus = 1 + (state.heat / 100) * 0.9;
   const perfectMult = isPerfect ? GAME_CONFIG.goldBigBiteScoreMult : 1;
   const feverMult = isFever ? 1.8 : 1;
-  const totalGain = Math.round(dish.baseScore * heatBonus * perfectMult * feverMult * bonusMult);
+  const sauceMult = ds.appliedSauces && ds.appliedSauces.length > 0 ? Math.max(1, state.activeSauceMult) : 1;
+  const totalGain = Math.round(dish.baseScore * heatBonus * perfectMult * feverMult * sauceMult * bonusMult);
 
   const scaleMult = isFever ? 1.48 : isPerfect ? 1.46 : bonusMult >= 1.8 ? 1.46 : bonusMult > 1.1 ? 1.16 : 0.94;
 
@@ -421,8 +684,11 @@ function returnFromCloseup() {
   if (engine.cameraMode !== "closeup") return;
   if (state.phase === "ended" || state.phase === "timeout_prompt") return;
 
+  clearPendingArmedSauceTimer();
   audio.stopSlurp();
   state.clearedOverlay = null;
+  state.activeSauceId = null;
+  state.activeSauceMult = 1;
   state.holdingDish = false;
   state.holdPointerId = null;
   state.stretchProg = 0;
@@ -494,6 +760,36 @@ canvas.addEventListener("pointerdown", (e) => {
       const entered = engine.enterCloseup(hit.index, { allowCleared: false });
       if (entered) {
         audio.playCameraZoom(true);
+        const dsEntered = engine.getDishState(hit.index);
+        // Restore highest multiplier if this dish already had seasonings applied earlier
+        if (dsEntered?.appliedSauces?.length > 0) {
+          const lastId = dsEntered.appliedSauces[dsEntered.appliedSauces.length - 1];
+          const maxMult = dsEntered.appliedSauces.reduce((acc, id) => {
+            const s = SAUCES.find((item) => item.id === id);
+            return Math.max(acc, s?.scoreMult || 1);
+          }, 1);
+          state.activeSauceId = lastId;
+          state.activeSauceMult = maxMult;
+        } else {
+          state.activeSauceId = null;
+          state.activeSauceMult = 1;
+        }
+
+        // If user armed a seasoning while on Table View, auto-shower it right as Close-Up lands!
+        if (state.armedSauceId) {
+          const armedSauce = SAUCES.find((s) => s.id === state.armedSauceId);
+          state.armedSauceId = null;
+          clearPendingArmedSauceTimer();
+          if (armedSauce) {
+            pendingArmedSauceTimer = setTimeout(() => {
+              pendingArmedSauceTimer = null;
+              if (engine.cameraMode === "closeup" && engine.activeDishIndex === hit.index && !state.clearedOverlay) {
+                audio.playSauceSplash(armedSauce.id);
+                applySauceOnActiveDish(armedSauce);
+              }
+            }, 240);
+          }
+        }
         syncUi();
       }
     }
@@ -759,6 +1055,9 @@ function openResultModal(clearedAll, timeBonus) {
   if (clearedAll && state.timeLeft >= 12) earned.push({ text: "⚡ 极速清桌达人", cool: false });
   if (state.feverCount >= 2) earned.push({ text: "❄️ 冰爽解腻大师", cool: true });
   if (engine.skewerTowerCount > 0) earned.push({ text: `🍡 签子塔 ×${engine.skewerTowerCount}`, cool: false });
+  if (state.usedSauceIds.has("houttuynia")) earned.push({ text: "🌿 云贵川DNA觉醒", cool: false });
+  if (state.usedSauceIds.size >= SAUCES.length) earned.push({ text: "🎨 五味全能食神", cool: true });
+  state.triggeredComboBadges.forEach((badge) => earned.push({ text: badge, cool: false }));
 
   earned.forEach((b) => {
     const span = document.createElement("span");
@@ -917,6 +1216,7 @@ stageShell.addEventListener("contentvisibilityautostatechange", (event) => {
 });
 
 async function init() {
+  buildSauceDock();
   await engine.loadAssets();
   startSession();
   rafId = requestAnimationFrame(tick);

@@ -90,7 +90,7 @@
         <!-- Reference-Style Borderless Editorial Stage Captions -->
         <div id="stage-caption" class="stage-caption" aria-live="polite">
           <!-- Table View whisper-quiet cue -->
-          <p id="caption-table" class="caption-layer caption-table is-visible">轻点任意菜品 · 推近开吃</p>
+          <p id="caption-table" class="caption-layer caption-table is-visible">轻点菜品开吃 · 下方调味随便撒</p>
 
           <!-- Close-Up pre-first-bite bottom safe-zone guide -->
           <div id="caption-guide" class="caption-layer caption-guide" aria-hidden="true">
@@ -106,13 +106,26 @@
           </div>
         </div>
 
-        <!-- Refined Bottom-Right Frosted-Ice Cola Hold Button (Clears right-15% & bottom-18%) -->
-        <button id="cola-btn" type="button" class="cola-btn" aria-label="长按喝冰镇气泡可乐解腻暴走">
-          <span class="cola-aura" aria-hidden="true"></span>
-          <span id="cola-ring" class="cola-ring" aria-hidden="true"></span>
-          <img class="cola-img" src="assets/prop_cola.webp" alt="" width="48" height="58" draggable="false" />
-          <span id="cola-tag" class="cola-tag">长按解腻×3</span>
-        </button>
+        <!-- Unified Bottom Seasoning & Iced Cola Dock (Clears right-15% & bottom-18% safe zones) -->
+        <div class="control-dock">
+          <div
+            id="sauce-dock"
+            class="sauce-dock"
+            role="toolbar"
+            focusgroup="toolbar wrap"
+            aria-label="灵魂调味剂"
+            aria-controls="game-canvas"
+          ></div>
+
+          <!-- Refined Bottom-Right Frosted-Ice Cola Hold Button -->
+          <button id="cola-btn" type="button" class="cola-btn" aria-label="长按喝冰镇气泡可乐解腻暴走">
+            <span class="cola-aura" aria-hidden="true"></span>
+            <span id="cola-ring" class="cola-ring" aria-hidden="true"></span>
+            <img class="cola-img" src="assets/prop_cola.webp" alt="" width="48" height="58" draggable="false" />
+            <span id="cola-tag" class="cola-tag">长按解腻×3</span>
+          </button>
+        </div>
+        <p id="sauce-status" class="sr-only" role="status"></p>
       </section>
     </main>
 

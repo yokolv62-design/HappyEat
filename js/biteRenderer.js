@@ -1004,6 +1004,23 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
     cracksCanvas.height = W;
   }
 
+  // Dedicated topping/sauce canvas clipped strictly to remaining edible food per bite!
+  const sauceCanvas = document.createElement("canvas");
+  sauceCanvas.width = W;
+  sauceCanvas.height = W;
+  const sauceCtx = sauceCanvas.getContext("2d");
+
+  let edibleMaskCanvas = null;
+  let edibleMaskCtx = null;
+  let edibleMaskImgData = null;
+  if (cfg.mode === "foil_bowl") {
+    edibleMaskCanvas = document.createElement("canvas");
+    edibleMaskCanvas.width = W;
+    edibleMaskCanvas.height = W;
+    edibleMaskCtx = edibleMaskCanvas.getContext("2d");
+    edibleMaskImgData = edibleMaskCtx.createImageData(W, W);
+  }
+
   const shadowTightCanvas = document.createElement("canvas");
   shadowTightCanvas.width = 112;
   shadowTightCanvas.height = 112;
@@ -1050,6 +1067,11 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
     stainCanvas,
     crumbCanvas,
     cracksCanvas,
+    sauceCanvas,
+    sauceCtx,
+    edibleMaskCanvas,
+    edibleMaskCtx,
+    edibleMaskImgData,
     shadowTightCanvas,
     shadowSoftCanvas,
 
@@ -1067,6 +1089,9 @@ export function createDishState(dishDef, dishIndex, dishImg, innerImg) {
     cliffPoints: [], // Recent fresh cross-section points [{x, y, nx, ny}] in WORK_SIZE coords (for steam/drips/strands!)
     drips: [],       // Live 60fps oozing viscous drips
     strands: [],     // Live 60fps auto-bridged elastic cheese strands
+    appliedSauces: new Set(),
+    triggeredCombos: new Set(),
+    activePopRocks: [], // Live crackling pop-rock sparkles clinging to remaining food!
 
     // Mode-specific trackers
     skewerStates: null,
@@ -1092,10 +1117,23 @@ export function resetDishState(dishState) {
   if (dishState.cracksCanvas) {
     dishState.cracksCanvas.getContext("2d").clearRect(0, 0, W, W);
   }
+  if (dishState.sauceCtx) {
+    dishState.sauceCtx.clearRect(0, 0, W, W);
+  }
+  if (dishState.appliedSauces) dishState.appliedSauces.clear();
+  if (dishState.triggeredCombos) dishState.triggeredCombos.clear();
+  dishState.activePopRocks = [];
+  if (dishState.edibleMaskCanvas) {
+    refreshFoilEdibleMask(dishState);
+  }
 
   dishState.remainingRatio = 1.0;
   dishState.bites = 0;
   dishState.cleared = false;
+  if (dishState.sauceCtx) {
+    dishState.sauceCtx.clearRect(0, 0, W, W);
+  }
+  dishState.activePopRocks = [];
   dishState.cliffPoints = [];
   dishState.drips = [];
   dishState.strands = [];
@@ -2146,6 +2184,105 @@ function pruneTanghuluCracks(dishState) {
   ctx.restore();
 }
 
+function refreshFoilEdibleMask(dishState) {
+  if (!dishState.edibleMaskCanvas || !dishState.edibleMaskImgData) return;
+  const W = WORK_SIZE;
+  const remain = dishState.remainAlpha;
+  const rim = dishState.silverRim;
+  const basin = dishState.innerBasin;
+  const data = dishState.edibleMaskImgData.data;
+  for (let i = 0; i < W * W; i++) {
+    const a = remain[i] * (1 - rim[i]) * basin[i];
+    data[i * 4 + 3] = a > 0.08 ? clamp(a * 255, 0, 255) | 0 : 0;
+  }
+  dishState.edibleMaskCtx.putImageData(dishState.edibleMaskImgData, 0, 0);
+}
+
+// Clip persistent sauce/toppings cleanly to remaining edible food (zero floating toppings in bitten voids!)
+export function pruneSauceLayer(dishState) {
+  if (!dishState || !dishState.sauceCtx) return;
+  const W = WORK_SIZE;
+  if (dishState.cfg.mode === "foil_bowl") {
+    refreshFoilEdibleMask(dishState);
+  }
+  const maskCanvas = dishState.cfg.mode === "foil_bowl" ? dishState.edibleMaskCanvas : dishState.dishCanvas;
+  const sctx = dishState.sauceCtx;
+  sctx.save();
+  sctx.globalCompositeOperation = "destination-in";
+  sctx.drawImage(maskCanvas, 0, 0, W, W);
+  sctx.restore();
+
+  if (dishState.activePopRocks && dishState.activePopRocks.length > 0) {
+    const remain = dishState.remainAlpha;
+    const rim = dishState.silverRim;
+    for (let i = dishState.activePopRocks.length - 1; i >= 0; i--) {
+      const pr = dishState.activePopRocks[i];
+      const idx = clamp(pr.y | 0, 0, W - 1) * W + clamp(pr.x | 0, 0, W - 1);
+      if (remain[idx] < 0.25 || (rim && rim[idx] > 0.45)) {
+        dishState.activePopRocks.splice(i, 1);
+      }
+    }
+  }
+}
+
+// Sample valid remaining edible pixels & bounding box in WORK_SIZE coords for smart sauce targeting
+export function sampleEdibleFoodPoints(dishState, count = 24) {
+  const W = WORK_SIZE;
+  const remain = dishState.remainAlpha;
+  const isFoil = dishState.cfg.mode === "foil_bowl";
+  const rim = dishState.silverRim;
+  const basin = dishState.innerBasin;
+
+  const pool = [];
+  let minX = W;
+  let maxX = 0;
+  let minY = W;
+  let maxY = 0;
+
+  for (let y = 14; y < W - 14; y += 5) {
+    const row = y * W;
+    for (let x = 14; x < W - 14; x += 5) {
+      const idx = row + x;
+      if (remain[idx] > 0.52 && (!isFoil || (basin[idx] > 0.42 && rim[idx] < 0.32))) {
+        pool.push(x, y);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  const n = pool.length >> 1;
+  if (n === 0) {
+    return {
+      points: [],
+      bounds: { minX: W * 0.25, maxX: W * 0.75, minY: W * 0.25, maxY: W * 0.75, cx: W * 0.5, cy: W * 0.5 },
+    };
+  }
+
+  const points = [];
+  for (let i = 0; i < count; i++) {
+    const pick = ((Math.random() * n) | 0) * 2;
+    points.push({
+      x: clamp(pool[pick] + (Math.random() - 0.5) * 6, 12, W - 12),
+      y: clamp(pool[pick + 1] + (Math.random() - 0.5) * 6, 12, W - 12),
+    });
+  }
+
+  return {
+    points,
+    bounds: {
+      minX,
+      maxX,
+      minY,
+      maxY,
+      cx: (minX + maxX) * 0.5,
+      cy: (minY + maxY) * 0.5,
+    },
+  };
+}
+
 // =============================================================================
 // Smart "所点即所咬" Edge-Inward Bite Planner (All 5 Dish Modes!)
 // =============================================================================
@@ -2265,6 +2402,10 @@ function clearEntireDish(dishState) {
     }
   }
 
+  if (dishState.sauceCtx) {
+    dishState.sauceCtx.clearRect(0, 0, W, W);
+  }
+  dishState.activePopRocks = [];
   dishState.cliffPoints = [];
   dishState.drips = [];
   dishState.strands = [];
@@ -2389,6 +2530,7 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
 
     const newCliffPts = applyBiteSdfAndShade(dishState, biteSpecs, true);
     pruneTanghuluCracks(dishState);
+    pruneSauceLayer(dishState);
     stampTanghuluCracksAndShards(dishState, newCliffPts, impactX, impactY);
     stampTableOilSpot(dishState, impactX, impactY, 34 * SCALE, 0.7);
 
@@ -2538,6 +2680,7 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
     }
 
     const newCliffPts = applyBiteSdfAndShade(dishState, biteSpecs, true);
+    pruneSauceLayer(dishState);
     stampTableOilSpot(dishState, impactX, impactY, 44 * SCALE, 0.9);
     stampRealCrumbs(dishState, impactX, impactY, 54 * SCALE, cfg.crumbCount);
 
@@ -2651,6 +2794,7 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
     });
 
     const newCliffPts = applyBiteSdfAndShade(dishState, biteSpecs, true);
+    pruneSauceLayer(dishState);
     dishState.bites += 1;
     dishState.remainingRatio = measureRemainingRatio(dishState);
 
@@ -2770,6 +2914,7 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
   });
 
   const newCliffPts = applyBiteSdfAndShade(dishState, biteSpecs, true);
+  pruneSauceLayer(dishState);
   stampTableOilSpot(dishState, impactX, impactY, rx * 0.92, 0.85);
   stampRealCrumbs(dishState, impactX, impactY, rx * 1.15, cfg.crumbCount);
 
