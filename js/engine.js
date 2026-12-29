@@ -24,7 +24,7 @@ import {
 export const LOGICAL_W = 540;
 export const LOGICAL_H = 960;
 
-const ZOOM_DURATION = 0.32;
+const ZOOM_DURATION = 0.42;
 const DRAG_TAP_THRESHOLD = 16;
 const DRAG_SNAP_DIST = 66;
 const DRAG_RELEASE_TEAR = 24;

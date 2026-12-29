@@ -3,21 +3,21 @@
 // curved golden arc timing, 5 distinct gesture modes, clean-plate tower colors & audio links.
 
 export const GAME_CONFIG = {
-  title: "干饭小饕餮：深夜光盘大作战",
-  durationSeconds: 35,
-  overtimeSeconds: 15,
-  gracePeriodSeconds: 8,
-  feverDurationSeconds: 6,
+  title: "快乐解馋小猪猪：深夜性感了吃壕点",
+  durationSeconds: 68,
+  overtimeSeconds: 20,
+  gracePeriodSeconds: 12,
+  feverDurationSeconds: 7.5,
   feverTriggerMinHeat: 35,
   superFeverThreshold: 72,
   colaCharges: 3,
-  colaHoldSeconds: 0.56,
+  colaHoldSeconds: 0.95,
   // jq curved golden arc timing gauge (placed cleanly on the LEFT side x=30..75)
   goldArcMinAngle: Math.PI - 0.68, // Lower-left tip (~141°)
   goldArcMaxAngle: Math.PI + 0.68, // Upper-left tip (~219°)
-  goldSweetHalfAngle: 0.20,
-  goldBaseSpeed: 1.65,
-  goldSpeedStep: 0.22,
+  goldSweetHalfAngle: 0.24,
+  goldBaseSpeed: 1.05,
+  goldSpeedStep: 0.08,
   goldBigBiteScoreMult: 1.8,
 };
 
@@ -691,7 +691,7 @@ export const ORDERABLE_DISHES = [
     shortName: "蒜蓉小龙虾",
     shortTag: "爆蒜十三香",
     mode: "bite",
-    soundType: "crunch",
+    soundType: "juicy",
     guideMain: "左侧金点重合 · 大吃一口剥虾啃",
     closeupHint: "左侧金点重合大吃一口 · 蒜蓉红油满碗爆香",
     finishQuote: "满盆虾红 · 蒜香舔指",
@@ -774,7 +774,7 @@ export const ORDERABLE_DISHES = [
     shortName: "九宫格毛肚",
     shortTag: "麻辣牛油",
     mode: "bite",
-    soundType: "crunch",
+    soundType: "juicy",
     guideMain: "左侧金点重合 · 脆弹大吃一口",
     closeupHint: "左侧金点重合大吃一口 · 毛肚藕片满锅沸腾",
     finishQuote: "七上八下 · 巴适得板",
