@@ -178,6 +178,8 @@ function loadSave() {
         bestEatIQ: parsed.bestEatIQ || 0,
         votedId: parsed.votedId || null,
         selectedDishIds: sanitizeDishIds(parsed.selectedDishIds),
+        recentRankCodes: Array.isArray(parsed.recentRankCodes) ? parsed.recentRankCodes.slice(-5) : [],
+        unlockedRankCodes: Array.isArray(parsed.unlockedRankCodes) ? [...new Set(parsed.unlockedRankCodes)] : [],
       };
     }
   } catch {
@@ -189,6 +191,8 @@ function loadSave() {
     bestEatIQ: 0,
     votedId: null,
     selectedDishIds: [...DEFAULT_DISH_IDS],
+    recentRankCodes: [],
+    unlockedRankCodes: [],
   };
 }
 
@@ -1298,32 +1302,178 @@ function renderTeaserGrid() {
   updateReplayButtonLabel();
 }
 
-function computeEatingIQ(score, totalBites, clearedCount) {
+function pickEatingArchetype(iq, ctx, recentCodes = [], unlockedCodes = []) {
+  const {
+    totalBites,
+    clearedCount,
+    totalDishes,
+    clearedAll,
+    elapsed,
+    avgPerBite,
+    maxCombo,
+    feverCount,
+    usedSauceIds,
+    triggeredComboCount,
+    eatenDishIds,
+  } = ctx;
+
+  const bitesPerSec = totalBites / Math.max(2, elapsed || 1);
+  const clearRatio = clearedCount / Math.max(1, totalDishes || 1);
+  const weirdSauceCount = ["houttuynia", "suansun", "wasabi", "poprocks"].filter((id) =>
+    usedSauceIds.has(id)
+  ).length;
+  const unlockedSet = new Set(unlockedCodes);
+
+  // Build candidate pool with wide overlapping score bands + play-style affinity + generous randomness + anti-repeat!
+  const candidates = [];
+  for (const rank of EATING_IQ_RANKS) {
+    const minIQ = rank.minIQ ?? 0;
+    const maxIQ = rank.maxIQ ?? 100;
+    if (iq < minIQ || iq > maxIQ) continue;
+
+    // Generous stochastic base so even similar rounds feel like opening a fresh blind-box card
+    let weight = 1.0 + Math.random() * 1.45;
+
+    // Gentle proximity nudge toward idealIQ (never monopolizing one tier!)
+    const dist = Math.abs(iq - (rank.idealIQ ?? (minIQ + maxIQ) * 0.5));
+    weight += Math.max(0, 0.55 - dist / 52);
+
+    // Play-style flavor affinities (make the drawn card hilariously spot-on!)
+    switch (rank.code) {
+      case "NIAW":
+        if (totalBites <= 16) weight += 1.2;
+        if (bitesPerSec < 0.75) weight += 0.9;
+        break;
+      case "FADZ":
+        if (!clearedAll) weight += 0.8;
+        if (usedSauceIds.size <= 1) weight += 0.7;
+        break;
+      case "CUIP":
+        if (eatenDishIds.has("chicken") || eatenDishIds.has("tanghulu")) weight += 1.1;
+        break;
+      case "TANS":
+        if (eatenDishIds.has("coldnoodle") || eatenDishIds.has("pizza") || eatenDishIds.has("luosifen")) {
+          weight += 1.2;
+        }
+        break;
+      case "YESH":
+        if (
+          eatenDishIds.has("skewers") ||
+          eatenDishIds.has("squid") ||
+          eatenDishIds.has("crayfish") ||
+          eatenDishIds.has("hotpot")
+        ) {
+          weight += 1.2;
+        }
+        break;
+      case "XIEX":
+        if (weirdSauceCount >= 2) weight += 1.4;
+        if (triggeredComboCount > 0) weight += 1.1;
+        break;
+      case "XUAN":
+        if (totalBites >= 24 || bitesPerSec >= 1.15) weight += 1.25;
+        if (maxCombo >= 15) weight += 0.6;
+        break;
+      case "LOCH":
+        if (feverCount >= 1) weight += 0.9;
+        if (avgPerBite >= 420) weight += 0.65;
+        break;
+      case "GANF":
+        if (clearedAll || clearRatio >= 0.75) weight += 1.25;
+        break;
+      case "TAOT":
+        if (clearedAll && iq >= 80) weight += 1.45;
+        else if (iq >= 86) weight += 0.85;
+        break;
+    }
+
+    // Collector's luck: favor cards the player hasn't seen yet!
+    if (!unlockedSet.has(rank.code)) {
+      weight *= 1.5;
+    }
+
+    // Strong anti-repeat decay across the last 5 rounds so back-to-back duplicates almost never happen
+    const lastIdx = recentCodes.lastIndexOf(rank.code);
+    if (lastIdx >= 0) {
+      const ago = recentCodes.length - 1 - lastIdx; // 0 = immediately last round
+      if (ago === 0) weight *= 0.03;
+      else if (ago <= 2) weight *= 0.16;
+      else weight *= 0.42;
+    }
+
+    candidates.push({ rank, weight: Math.max(0.01, weight) });
+  }
+
+  if (candidates.length === 0) {
+    return EATING_IQ_RANKS[Math.floor(Math.random() * EATING_IQ_RANKS.length)];
+  }
+
+  const totalWeight = candidates.reduce((sum, c) => sum + c.weight, 0);
+  let r = Math.random() * totalWeight;
+  for (const c of candidates) {
+    r -= c.weight;
+    if (r <= 0) return c.rank;
+  }
+  return candidates[candidates.length - 1].rank;
+}
+
+function computeEatingIQ(score, totalBites, clearedCount, clearedAll = false) {
   if (totalBites <= 0 && score <= 0) {
     return { iq: 0, avgPerBite: 0, rank: EATING_IQ_RANKS[0] };
   }
-  const scorePart = 55 * Math.min(1, Math.pow(Math.max(0, score) / 22000, 0.78));
+  const totalDishes = Math.max(1, sessionDishes.length);
   const avgPerBite = totalBites > 0 ? score / totalBites : 0;
-  const perBitePart = 32 * Math.min(1, Math.pow(avgPerBite / 760, 0.85));
-  const pacePart =
-    clearedCount > 0
-      ? 13 * Math.max(0.25, Math.min(1, (14 - totalBites / clearedCount) / 8)) * Math.min(1, clearedCount / 3)
-      : Math.min(5, totalBites * 0.45);
-  const iq = Math.max(6, Math.min(100, Math.round(scorePart + perBitePart + pacePart)));
-  let rank = EATING_IQ_RANKS[0];
-  for (const item of EATING_IQ_RANKS) {
-    if (iq >= item.minIQ) rank = item;
-  }
+
+  // Wider, smoother spread from 8..100 (prevents clustering everyone into 80..89!)
+  const scorePart = 46 * Math.min(1, Math.pow(Math.max(0, score) / 30000, 0.90));
+  const perBitePart = 27 * Math.min(1, avgPerBite / 920);
+  const clearPart = 19 * Math.min(1, clearedCount / totalDishes);
+  const flairPart = Math.min(
+    8,
+    state.usedSauceIds.size * 1.4 + state.feverCount * 1.8 + state.triggeredComboBadges.size * 1.5
+  );
+  const jitter = Math.round((Math.random() - 0.5) * 6); // Organic ±3 taste variance
+
+  const iq = Math.max(8, Math.min(100, Math.round(scorePart + perBitePart + clearPart + flairPart + jitter)));
+
+  const eatenDishIds = new Set(
+    engine
+      .getAllDishStates()
+      .filter((d) => d && (d.cleared || d.bites > 0))
+      .map((d) => d.id)
+  );
+
+  const rank = pickEatingArchetype(
+    iq,
+    {
+      totalBites,
+      clearedCount,
+      totalDishes,
+      clearedAll,
+      elapsed: state.elapsed,
+      avgPerBite,
+      maxCombo: state.maxCombo,
+      feverCount: state.feverCount,
+      usedSauceIds: state.usedSauceIds,
+      triggeredComboCount: state.triggeredComboBadges.size,
+      eatenDishIds,
+    },
+    save.recentRankCodes || [],
+    save.unlockedRankCodes || []
+  );
+
   return { iq, avgPerBite: Math.round(avgPerBite), rank };
 }
 
 function openResultModal(clearedAll, timeBonus) {
   const finalScore = Math.floor(state.score);
-  const iqRes = computeEatingIQ(finalScore, engine.totalBites, engine.clearedCount);
+  const iqRes = computeEatingIQ(finalScore, engine.totalBites, engine.clearedCount, clearedAll);
 
   save.roundsPlayed += 1;
   save.bestScore = Math.max(save.bestScore || 0, finalScore);
   save.bestEatIQ = Math.max(save.bestEatIQ || 0, iqRes.iq);
+  save.recentRankCodes = [...(save.recentRankCodes || []), iqRes.rank.code].slice(-5);
+  save.unlockedRankCodes = [...new Set([...(save.unlockedRankCodes || []), iqRes.rank.code])];
   writeSave(save);
 
   const beatPct = iqRes.iq === 0 ? 12 : Math.min(99, Math.max(35, Math.round(28 + iqRes.iq * 0.71)));
