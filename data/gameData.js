@@ -4,6 +4,7 @@
 export const GAME_CONFIG = {
   title: "干饭小饕餮：深夜光盘大作战",
   durationSeconds: 60,
+  extraSecondsPerOrderedDish: 12,
   overtimeSeconds: 15,
   gracePeriodSeconds: 8, // First 8s pure joy protection period
   feverDurationSeconds: 6,
@@ -11,6 +12,12 @@ export const GAME_CONFIG = {
   superFeverThreshold: 72,
   rhythmPeriodSec: 1.15,
   rhythmSweetHalfWidth: 0.27, // ~0.54s generous reward-only sweet window
+  goldArcMinAngle: -0.78, // ~-45° upper-right outside plate
+  goldArcMaxAngle: 0.78, // ~+45° lower-right outside plate
+  goldSweetHalfAngle: 0.21, // ~±12° relaxing sweet zone
+  goldBaseSpeed: 1.65,
+  goldSpeedStep: 0.22,
+  goldBigBiteScoreMult: 1.8,
 };
 
 export const SAUCES = [
@@ -70,10 +77,10 @@ export const DISHES = [
   {
     id: "chicken",
     name: "爆汁脆皮鸡排",
-    subtitle: "轻点开啃 · 酥脆爆汁",
+    subtitle: "右侧金点重合轻点 · 触发超大口",
     asset: "assets/dish_chicken.webp",
     mode: "bite", // Tap to carve crescent bites
-    totalBites: 5,
+    totalBites: 7,
     baseScore: 220,
     heatPerBite: 5, // Kept gentle in Dish 1 grace period
     skewerCount: 0,
@@ -83,7 +90,7 @@ export const DISHES = [
     juiceColor: "#ffcf4d",
     soundType: "crunch",
     sfxWords: ["咔哧!!", "酥脆!!", "爆汁!!", "好香!!"],
-    hintText: "点一下，咔哧开炫！",
+    hintText: "右侧金点重合时点一下，超大口开炫！",
     bestSauce: "cheese",
     tableSlot: { x: 0.5, y: 0.45, scale: 1.0 },
     entryBanter: ["刚出锅还冒热气，听饿了！", "这金黄酥皮谁顶得住啊"],
@@ -92,7 +99,7 @@ export const DISHES = [
   {
     id: "skewers",
     name: "炭烤焦香五花肉串",
-    subtitle: "踩节拍轻点撸串 · 越蘸越香",
+    subtitle: "右侧金点重合 · 撸大口肉更香",
     asset: "assets/dish_skewers.webp",
     mode: "skewer", // Tap to strip meat & launch 3 bamboo skewers
     totalBites: 9, // 3 bites per skewer
@@ -105,7 +112,7 @@ export const DISHES = [
     juiceColor: "#e85d2a",
     soundType: "skewer",
     sfxWords: ["滋滋!!", "焦香!!", "撸串!!", "叮!"],
-    hintText: "踩光环轻点撸串 · 点左下蘸酱！",
+    hintText: "右侧金点重合点一下，大口撸串！",
     bestSauce: "chili",
     tableSlot: { x: 0.19, y: 0.27, scale: 0.42 },
     entryBanter: ["五花肉滋滋冒油！快蘸红油！", "这炭火香气透屏而出了"],
@@ -139,6 +146,7 @@ export const DISHES = [
     subtitle: "长按连续吸溜粉丝 · 接住老板点菜",
     asset: "assets/dish_squid.webp",
     mode: "slurp", // Hold to continuously slurp vermicelli & clear squid
+    skipPlate: true,
     totalBites: 100, // Percentage progress 0..100
     baseScore: 16,
     heatPerBite: 0.65,
@@ -158,7 +166,7 @@ export const DISHES = [
   {
     id: "tanghulu",
     name: "晶莹冰糖脆山楂串",
-    subtitle: "零负担高频轻点 · 玻璃脆冲刺光盘！",
+    subtitle: "金点重合一口两颗 · 玻璃脆冲刺！",
     asset: "assets/dish_tanghulu.webp",
     mode: "crystal", // 5 rapid crunchy pops + slow-mo finale
     totalBites: 5,
@@ -197,6 +205,9 @@ export const WEIRD_ORDER_EVENT = {
 
 export const BANTER_POOL = {
   perfect: [
+    "这一口直接炫掉大半块！太爽了！",
+    "精准卡线超大口，看饿了！！",
+    "哇塞！金线重合这口脆响绝了！",
     "这节拍踩得像敲木鱼一样上头！",
     "绝佳脆响！耳朵怀孕了",
     "这咬合节奏太丝滑了～",
@@ -226,8 +237,85 @@ export const RESULT_TITLES = [
   { minScore: 11000, title: "深夜光盘强迫症天花板", desc: "盘子舔得反光、签子堆成高塔，极度治愈" },
 ];
 
-export const NEXT_EPISODES = [
-  { id: "luosifen", icon: "🍜", name: "加臭爆辣螺蛳粉", votes: 1842 },
-  { id: "hotpot", icon: "🥘", name: "成都九宫格毛肚", votes: 2319 },
-  { id: "pizza", icon: "🍕", name: "三重芝士瀑布披萨", votes: 1594 },
+export const ORDERABLE_DISHES = [
+  {
+    id: "luosifen",
+    name: "加臭爆辣螺蛳粉",
+    icon: "🍜",
+    playTag: "长按吸溜 · 红油满碗",
+    subtitle: "长按吸溜爆辣螺蛳粉 · 折耳根加倍上头",
+    asset: "assets/dish_luosifen.png",
+    mode: "slurp",
+    skipPlate: true,
+    isOrderedSpecial: true,
+    totalBites: 100,
+    baseScore: 18,
+    heatPerBite: 0.85,
+    skewerCount: 0,
+    plateColor: "#c84b31",
+    plateRim: "#2b1d14",
+    crumbColors: ["#e63928", "#f4a261", "#fff3d6", "#2d6a4f"],
+    juiceColor: "#e63928",
+    soundType: "slurp",
+    sfxWords: ["吸溜!!", "加臭!!", "酸爽!!", "上头!!"],
+    hintText: "长按屏幕，红油酸笋米粉一碗炫光！",
+    bestSauce: "houttuynia",
+    votes: 1842,
+    entryBanter: ["老板加菜啦！这碗加臭螺蛳粉隔屏上头！", "酸笋腐竹红油拉满，快长按吸溜！"],
+    clearBanter: ["连红油汤里的酸笋米粉都炫干啦！", "已点加菜光盘+1！太爽了✨"],
+  },
+  {
+    id: "hotpot",
+    name: "成都九宫格毛肚",
+    icon: "🥘",
+    playTag: "右侧金点超大口 · 七上八下",
+    subtitle: "右侧金点重合轻点 · 七上八下脆弹超大口",
+    asset: "assets/dish_hotpot.png",
+    mode: "bite",
+    skipPlate: true,
+    isOrderedSpecial: true,
+    totalBites: 7,
+    baseScore: 260,
+    heatPerBite: 11,
+    skewerCount: 0,
+    plateColor: "#5a3222",
+    plateRim: "#d49b54",
+    crumbColors: ["#d9381e", "#8c3b2b", "#f4d58d", "#3d1e14"],
+    juiceColor: "#e63928",
+    soundType: "crunch",
+    sfxWords: ["脆弹!!", "巴适!!", "爽辣!!", "超大口!!"],
+    hintText: "右侧金点重合时开烫，脆弹超大口！",
+    bestSauce: "chili",
+    votes: 2319,
+    entryBanter: ["九宫格牛油沸腾啦！毛肚七上八下开整！", "巴适得板！快准备冰可乐解辣！"],
+    clearBanter: ["九宫格里的毛肚藕片全被捞空了！", "已点加菜光盘+1！辣爽过瘾✨"],
+  },
+  {
+    id: "pizza",
+    name: "三重芝士瀑布披萨",
+    icon: "🍕",
+    playTag: "长按暴拉芝士丝 · 金区暴击",
+    subtitle: "长按拉起三重芝士瀑布 · 金区松手暴击",
+    asset: "assets/dish_pizza.png",
+    mode: "stretch",
+    skipPlate: false,
+    isOrderedSpecial: true,
+    totalBites: 5,
+    baseScore: 360,
+    heatPerBite: 12,
+    skewerCount: 0,
+    plateColor: "#c8955c",
+    plateRim: "#7d4e24",
+    crumbColors: ["#ffd166", "#e63928", "#f4a261", "#fff4c2"],
+    juiceColor: "#ffd23f",
+    soundType: "chewy",
+    sfxWords: ["拉丝!!", "爆芝!!", "满口!!", "绝了!!"],
+    hintText: "长按暴拉三重芝士瀑布，金区松手！",
+    bestSauce: "cheese",
+    votes: 1594,
+    entryBanter: ["三重芝士刚出窑还在咕嘟冒泡！", "这瀑布拉丝谁顶得住啊，快长按！"],
+    clearBanter: ["整张芝士瀑布披萨炫光！热量归零快乐拉满！", "已点加菜光盘+1！✨"],
+  },
 ];
+
+export const NEXT_EPISODES = ORDERABLE_DISHES;

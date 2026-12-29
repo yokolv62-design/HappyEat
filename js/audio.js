@@ -63,17 +63,17 @@ class AsmrAudioEngine {
     const pitchBoost = Math.min(0.28, combo * 0.025) + (isPerfect ? 0.08 : 0) + (isFever ? 0.12 : 0);
     const randRate = 0.93 + Math.random() * 0.16 + pitchBoost;
 
-    // Layer 1: 3-4 rapid crispy crust micro-cracks
-    const bursts = isPerfect || isFever ? 4 : 3;
+    // Layer 1: rapid crispy crust micro-cracks (5 bursts for juicy Perfect big bite!)
+    const bursts = isPerfect ? 5 : isFever ? 4 : 3;
     for (let i = 0; i < bursts; i++) {
-      const t = now + i * (0.024 + Math.random() * 0.016);
+      const t = now + i * (0.022 + Math.random() * 0.015);
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
-      src.playbackRate.value = randRate * (0.9 + Math.random() * 0.25);
+      src.playbackRate.value = randRate * (0.88 + Math.random() * 0.25);
 
       const bp = this.ctx.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.setValueAtTime((2400 + i * 950) * (isFever ? 1.15 : 1), t);
+      bp.frequency.setValueAtTime((2250 + i * 880) * (isFever ? 1.15 : 1), t);
       bp.Q.value = 1.8;
 
       const hp = this.ctx.createBiquadFilter();
@@ -81,10 +81,10 @@ class AsmrAudioEngine {
       hp.frequency.setValueAtTime(1400, t);
 
       const gain = this.ctx.createGain();
-      const peak = (i === 0 ? 0.42 : 0.28) * (isPerfect ? 1.2 : 1);
+      const peak = (i === 0 ? 0.44 : 0.29) * (isPerfect ? 1.24 : 1);
       gain.gain.setValueAtTime(0.0001, t);
       gain.gain.exponentialRampToValueAtTime(peak, t + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.068 + Math.random() * 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.072 + Math.random() * 0.025);
 
       src.connect(bp);
       bp.connect(hp);
@@ -93,21 +93,30 @@ class AsmrAudioEngine {
       src.start(t, Math.random() * 0.5, 0.12);
     }
 
-    // Layer 2: Soft low-end juicy bite thump
+    // Layer 2: Soft low-end juicy bite thump (deeper jaw-chomp on Perfect big bite)
     const osc = this.ctx.createOscillator();
     const oscGain = this.ctx.createGain();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(165 * randRate, now);
-    osc.frequency.exponentialRampToValueAtTime(52, now + 0.075);
-    oscGain.gain.setValueAtTime(0.24, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    if (isPerfect) {
+      osc.frequency.setValueAtTime(130, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+      oscGain.gain.setValueAtTime(0.32, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    } else {
+      osc.frequency.setValueAtTime(165 * randRate, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.075);
+      oscGain.gain.setValueAtTime(0.24, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    }
     osc.connect(oscGain);
     oscGain.connect(this.ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.09);
+    osc.stop(now + 0.13);
 
     if (isPerfect) {
-      this._playSparkleNote(660 + Math.min(440, combo * 35), 0.09);
+      const rootFreq = 660 + Math.min(360, combo * 28);
+      this._playSparkleNote(rootFreq, 0.11);
+      setTimeout(() => this._playSparkleNote(rootFreq * 1.498, 0.14), 45);
     }
   }
 
@@ -151,40 +160,74 @@ class AsmrAudioEngine {
     });
   }
 
-  // Sauce splash ("噗嗤!")
-  playSauceSplash() {
-    this.vibrate(12);
+  // Distinct per-sauce ASMR splash / pour / herb-sprinkle textures
+  playSauceSplash(sauceId = "chili") {
+    this.vibrate(sauceId === "houttuynia" ? [8, 12, 8] : 12);
     if (this.muted || !this.unlock()) return;
     const now = this.ctx.currentTime;
+
+    if (sauceId === "houttuynia") {
+      // Crisp airy herb-sprinkle rustle (3 short delicate high-band bursts)
+      [0, 0.045, 0.095].forEach((offset, idx) => {
+        const t = now + offset;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(1850 + idx * 450, t);
+        bp.frequency.exponentialRampToValueAtTime(3400 + idx * 250, t + 0.06);
+        bp.Q.value = 2.6;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.22 - idx * 0.03, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.ctx.destination);
+        src.start(t, Math.random() * 0.4, 0.09);
+      });
+      return;
+    }
+
+    const isCreamy = sauceId === "cheese" || sauceId === "milk";
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = "bandpass";
-    lp.frequency.setValueAtTime(650, now);
-    lp.frequency.exponentialRampToValueAtTime(2200, now + 0.07);
-    lp.frequency.exponentialRampToValueAtTime(520, now + 0.18);
-    lp.Q.value = 2.4;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    if (isCreamy) {
+      // Smooth creamy drizzle sweep
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.exponentialRampToValueAtTime(1320, now + 0.09);
+      bp.frequency.exponentialRampToValueAtTime(390, now + 0.24);
+      bp.Q.value = 2.0;
+    } else {
+      // Bright sizzling chili-oil splash
+      bp.frequency.setValueAtTime(720, now);
+      bp.frequency.exponentialRampToValueAtTime(2650, now + 0.065);
+      bp.frequency.exponentialRampToValueAtTime(980, now + 0.26);
+      bp.Q.value = 2.5;
+    }
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.32, now + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
-    src.connect(lp);
-    lp.connect(g);
+    g.gain.linearRampToValueAtTime(isCreamy ? 0.26 : 0.34, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + (isCreamy ? 0.25 : 0.28));
+    src.connect(bp);
+    bp.connect(g);
     g.connect(this.ctx.destination);
-    src.start(now, Math.random() * 0.4, 0.22);
+    src.start(now, Math.random() * 0.4, 0.3);
 
-    // Wet bloop
+    // Warm wet bloop
     const osc = this.ctx.createOscillator();
     const og = this.ctx.createGain();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(280, now);
-    osc.frequency.exponentialRampToValueAtTime(580, now + 0.09);
-    og.gain.setValueAtTime(0.16, now);
-    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    osc.frequency.setValueAtTime(isCreamy ? 210 : 300, now);
+    osc.frequency.exponentialRampToValueAtTime(isCreamy ? 440 : 620, now + 0.1);
+    og.gain.setValueAtTime(0.15, now);
+    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
     osc.connect(og);
     og.connect(this.ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.12);
+    osc.stop(now + 0.13);
   }
 
   // Cheese stretch elastic hum & pop

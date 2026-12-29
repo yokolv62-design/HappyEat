@@ -236,6 +236,27 @@ button {
   text-shadow: 0 2px 5px rgba(0, 0, 0, 0.85);
 }
 
+.dish-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dish-ordered-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff9f1c, #ffd166);
+  color: #3a1909;
+  font-size: 10px;
+  font-weight: 900;
+  text-shadow: none;
+  box-shadow: 0 2px 8px rgba(255, 190, 60, 0.55);
+  white-space: nowrap;
+}
+
 #dish-title {
   font-size: 14px;
   font-weight: 900;
@@ -727,4 +748,120 @@ dialog::backdrop {
   to {
     transform: scale(1.05);
   }
+}
+
+/* === Order / Add Special Dish Modal === */
+.order-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: 30px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px dashed rgba(255, 210, 140, 0.35);
+  font-size: 12px;
+  color: #f4d8b5;
+}
+
+.order-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  min-block-size: 28px;
+  border-radius: 999px;
+  background: rgba(255, 200, 90, 0.2);
+  border: 1px solid #ffd166;
+  color: #ffe8a3;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.order-chip:active {
+  transform: scale(0.95);
+}
+
+.order-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.order-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(20, 10, 6, 0.76);
+  border: 1.5px solid rgba(255, 200, 130, 0.28);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.order-card.ordered {
+  border-color: #80ed99;
+  background: rgba(34, 88, 62, 0.52);
+  box-shadow: 0 0 12px rgba(128, 237, 153, 0.25);
+}
+
+.order-thumb {
+  inline-size: 56px;
+  block-size: 56px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: rgba(255, 240, 210, 0.08);
+  padding: 3px;
+}
+
+.order-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.order-name {
+  font-size: 14px;
+  font-weight: 900;
+  color: #fff6dc;
+}
+
+.order-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffd166;
+}
+
+.order-votes {
+  font-size: 10px;
+  color: #d6ba9c;
+}
+
+.order-toggle {
+  flex-shrink: 0;
+  padding: 6px 11px;
+  min-block-size: var(--target-size);
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 215, 140, 0.55);
+  background: rgba(255, 195, 90, 0.16);
+  color: #ffe8a3;
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.order-card.ordered .order-toggle {
+  border-color: #b7e4c7;
+  background: rgba(45, 164, 78, 0.85);
+  color: #ffffff;
+}
+
+.order-toggle:active {
+  transform: scale(0.94);
 }

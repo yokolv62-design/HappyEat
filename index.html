@@ -12,9 +12,9 @@
     <main class="app-layout">
       <!-- Compact preview utility bar (outside core gameplay area) -->
       <div class="dev-bar" role="toolbar" aria-label="试玩工具栏">
+        <button id="btn-order" type="button" class="dev-pill">📋 点餐</button>
         <button id="btn-sound" type="button" class="dev-pill" aria-pressed="false">🔊 ASMR</button>
         <button id="btn-skin" type="button" class="dev-pill">🐾 小饕餮</button>
-        <button id="btn-safezone" type="button" class="dev-pill" aria-pressed="false">📐 抖音安全区</button>
         <button id="btn-reset" type="button" class="dev-pill">🔄 重开</button>
       </div>
 
@@ -37,7 +37,10 @@
 
           <div class="dish-meta-row">
             <div class="dish-label">
-              <span id="dish-title">1/5 爆汁脆皮鸡排</span>
+              <div class="dish-title-row">
+                <span id="dish-title">1/5 爆汁脆皮鸡排</span>
+                <span id="dish-ordered-badge" class="dish-ordered-badge" hidden>🌟 已点加菜</span>
+              </div>
               <span id="dish-sub">轻点开啃 · 酥脆爆汁</span>
             </div>
             <div class="heat-box" aria-label="油辣值进度">
@@ -106,7 +109,7 @@
       </div>
 
       <div class="compare-strip">
-        <span>🍽️ 开局：满桌5盘热菜</span>
+        <span id="res-before-visual">🍽️ 开局：满桌5盘热菜</span>
         <span>➔</span>
         <span id="res-after-visual">✨ 反光净桌</span>
       </div>
@@ -130,13 +133,27 @@
       <div id="res-badges" class="res-badges"></div>
 
       <div class="teaser-section">
-        <p class="teaser-heading">下期夜宵菜单你来定！欢迎评论区点菜，主页持续连载《深夜食堂》系列</p>
+        <p class="teaser-heading">🍽️ 深夜加菜点单 · 点选后下局立刻优先上桌！</p>
         <div id="teaser-grid" class="teaser-grid"></div>
       </div>
 
       <form method="dialog" class="modal-actions">
-        <button value="replay" class="btn-warm" autofocus>🔥 0.5秒再来一桌！</button>
+        <button id="btn-replay" value="replay" class="btn-warm" autofocus>🔥 0.5秒再来一桌！</button>
         <button value="switch-glove" class="btn-secondary">🧤 切换手部皮肤再炫一局</button>
+      </form>
+    </dialog>
+
+    <!-- Native Modal Dialog 3: Midnight Order / Add Special Dishes -->
+    <dialog id="order-dialog" aria-labelledby="order-heading">
+      <div class="modal-header">
+        <h1 id="order-heading">📋 深夜食堂 · 加菜点单</h1>
+        <p class="modal-sub">点选想炫的夜宵，下局立刻优先端上桌（每加 1 道菜自动 +12s 充裕时间）</p>
+      </div>
+      <div id="order-summary" class="order-summary"></div>
+      <div id="order-list" class="order-list"></div>
+      <form method="dialog" class="modal-actions">
+        <button id="btn-serve-ordered" value="serve" class="btn-warm" autofocus>🔥 立刻上菜开炫！</button>
+        <button value="close" class="btn-secondary">返回当前餐桌</button>
       </form>
     </dialog>
 
