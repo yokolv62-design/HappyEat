@@ -516,6 +516,10 @@ function startSession() {
   clearPendingArmedSauceTimer();
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopColaLoop();
+  audio.stopDishAmbience();
+  audio.stopSlurp();
   state = createInitialState();
   engine.resetVisuals();
   colaRingEl.style.setProperty("--p", "0");
@@ -760,6 +764,8 @@ function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, a
 
 function handleSingleDishCleared(biteRes) {
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
   state.holdingDish = false;
   state.holdPointerId = null;
   engine.isHoldingStretch = false;
@@ -793,6 +799,8 @@ function handleSingleDishCleared(biteRes) {
 function handleAllCleared(biteRes) {
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
   const dishState = engine.getDishState(biteRes.dishIndex);
   state.phase = "ended";
   state.feverLeft = 0;
@@ -844,6 +852,8 @@ function returnFromCloseup() {
   clearPendingArmedSauceTimer();
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
   state.clearedOverlay = null;
   state.activeSauceId = null;
   state.activeSauceMult = 1;
@@ -864,6 +874,10 @@ function enterDishCloseup(dishIndex) {
   if (!entered) return false;
 
   audio.playCameraZoom(true);
+  const enteredDish = sessionDishes[dishIndex];
+  if (enteredDish) {
+    audio.startDishAmbience(enteredDish.id, Boolean(enteredDish.isCold));
+  }
   const dsEntered = engine.getDishState(dishIndex);
   if (dsEntered?.appliedSauces?.length > 0) {
     const lastId = dsEntered.appliedSauces[dsEntered.appliedSauces.length - 1];
@@ -1048,6 +1062,7 @@ canvas.addEventListener("pointerdown", (e) => {
         state.lastStretchTick = 0;
         engine.isHoldingStretch = true;
         engine.stretchProgress = 0;
+        audio.startStretch();
       }
       syncUi();
       return;
@@ -1190,6 +1205,8 @@ window.addEventListener("pointercancel", releaseColaHold);
 function openTimeoutModal() {
   clearPendingAutoReturnTimer();
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
   state.phase = "timeout_prompt";
   state.holdingDish = false;
   state.holdPointerId = null;
@@ -1471,16 +1488,13 @@ function tick(now) {
       engine.heat = state.heat;
     }
 
-    // Active Hold: Cold Noodle / Pizza Cheese Stretch (unhurried, savored pull)
+    // Active Hold: Cold Noodle / Pizza Cheese Stretch (continuous silky elastic swell)
     const activeDish = engine.cameraMode === "closeup" && engine.activeDishIndex >= 0 ? sessionDishes[engine.activeDishIndex] : null;
     if (state.holdingDish && activeDish?.mode === "stretch" && !state.clearedOverlay) {
       const stretchSpeed = 0.56;
       state.stretchProg = Math.min(1, state.stretchProg + dt * stretchSpeed);
       engine.stretchProgress = state.stretchProg;
-      if (state.stretchProg - state.lastStretchTick >= 0.24) {
-        state.lastStretchTick = state.stretchProg;
-        audio.playStretchTick(state.stretchProg);
-      }
+      audio.updateStretch(state.stretchProg);
       if (state.stretchProg >= 1) {
         releaseDishHold(null);
       }
@@ -1535,6 +1549,8 @@ function tick(now) {
 function pauseLoop() {
   isPausedByVisibility = true;
   audio.stopSlurp();
+  audio.stopStretch();
+  audio.stopDishAmbience();
   if (rafId) {
     cancelAnimationFrame(rafId);
     rafId = null;
