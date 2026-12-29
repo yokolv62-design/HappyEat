@@ -2293,8 +2293,8 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
   const W = WORK_SIZE;
   const cfg = dishState.cfg;
   const rng = dishState.rng;
-  // Prevent double-scaling if caller already passed an elevated FEVER scaleMult
-  const sizeBoost = clamp(isFever ? Math.max(scaleMult, 1.22) : scaleMult, 0.78, 1.32);
+  // Allow big-bite golden arc hits (up to 1.48x) to carve a noticeably juicier mouthful!
+  const sizeBoost = clamp(isFever ? Math.max(scaleMult, 1.32) : scaleMult, 0.78, 1.48);
 
   const biteSpecs = [];
   let impactX = clamp(fx, 20, W - 20);
@@ -2346,7 +2346,7 @@ export function performBiteOnDish(dishState, fx, fy, { isFever = false, scaleMul
     const stickAng = Math.atan2(26 - 608, 390 - 239);
     const perpAng = stickAng + Math.PI * 0.5;
 
-    if (states[targetIdx] === 0 && !isFever) {
+    if (states[targetIdx] === 0 && !isFever && scaleMult < 1.35) {
       // Bite 1 on this berry: Crisp diagonal crescent bite exposing luminous crimson flesh + spiderweb glass cracks!
       stage = "crack";
       states[targetIdx] = 1;

@@ -1,12 +1,14 @@
-// 60fps Dual-Camera (Table ↔ Macro Close-Up) Photorealistic Food Biting Engine
-// Pure food-as-hero tactile ASMR renderer:
-//   - Persistent real-time bite state across all 5 dishes (seamless Table ↔ Close-Up sync)
-//   - Sub-10ms dirty-rect 3D cross-section updates via biteRenderer.js
-//   - Continuous 3D glossy drips, elastic cheese/vermicelli pull strands, real-cropped crumb sprites
-//   - Delicate rising warm steam tightly anchored to freshly bitten hot cross-sections (OFF for cold tanghulu)
-//   - Zero legacy cartoon clutter (no paws/gloves, no rhythm line, no banter/SFX popups, no sauce dock)
+// 60fps Dual-Camera (Table ↔ Macro Close-Up) Photorealistic Food Biting Engine (pure + jq merged -> dev)
+// Unites:
+//   - pure: 5 photorealistic macro dishes, 8-layer 3D biting cross-sections (biteRenderer.js),
+//     Table Overview free dish selection -> smooth 320ms Close-Up zoom, persistent bite states,
+//     continuous 3D glossy drips, delicate hot steam, zero cat paw / zero 4 sauces / zero danmaku.
+//   - jq: Top night-market lantern curtain backdrop, curved golden arc precision timing gauge beside food,
+//     Clean-Plate & Bamboo Skewer Tower + flying plates/skewers, 5 gesture mode visuals (cheese pull strands,
+//     vermicelli slurp streams + ring, slow-mo tanghulu finale), foreground iced cola pour + FEVER border,
+//     spicy red haze / fire puff, spotless victory sparkles, kraft pack-up bento box & compact SFX popups.
 
-import { DISHES } from "../data/gameData.js";
+import { DISHES, GAME_CONFIG } from "../data/gameData.js";
 import {
   WORK_SIZE,
   SCALE,
@@ -20,10 +22,19 @@ import {
 export const LOGICAL_W = 540;
 export const LOGICAL_H = 960;
 
-const ZOOM_DURATION = 0.32; // 320ms easeOutCubic Table ↔ Close-Up camera glide
-const DRAG_TAP_THRESHOLD = 16; // <16 logical px = clean single tap bite
-const DRAG_SNAP_DIST = 66;     // >=66 logical px = elastic cheese/noodle tear snap!
-const DRAG_RELEASE_TEAR = 24;  // 24..65px drag release = medium tear bite
+const ZOOM_DURATION = 0.32;
+const DRAG_TAP_THRESHOLD = 16;
+const DRAG_SNAP_DIST = 66;
+const DRAG_RELEASE_TEAR = 24;
+
+// Curved golden arc timing gauge geometry (safely right of hero food & left of Douyin right-15% x=459!)
+const ARC_CX = 216;
+const ARC_CY = 472;
+const GOLD_ARC_R = 208; // x spans 368..424, y spans 332..612
+
+// Upper-right Clean-Plate & Bamboo Skewer Tower (below top HUD y=144, above skewers, left of x=459!)
+const TOWER_X = 388;
+const TOWER_Y = 186;
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -38,6 +49,12 @@ function easeOutCubic(t) {
   return 1 - u * u * u;
 }
 
+function easeOutBack(t) {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
 export class FeastEngine {
   constructor(canvas) {
     this.canvas = canvas;
@@ -48,34 +65,50 @@ export class FeastEngine {
     this.canvas.width = LOGICAL_W * this.dpr;
     this.canvas.height = LOGICAL_H * this.dpr;
 
-    // Asset cache & pre-baked shallow-DoF background copy
     this.images = {};
     this.bgBlurCanvas = null;
     this.assetsReady = false;
 
-    // Persistent 5-dish bite states
     this.dishStates = [];
 
-    // Camera state (Table Overview ↔ Macro Close-Up)
-    this.cameraMode = "table"; // "table" | "closeup"
-    this.activeDishIndex = -1; // -1 on table, 0..4 when zoomed in or transitioning back
-    this.zoomT = 0;            // 0 = full table, 1 = full closeup
+    // Dual-camera state (Table Overview ↔ Macro Close-Up)
+    this.cameraMode = "table";
+    this.activeDishIndex = -1;
+    this.zoomT = 0;
     this._zoomFrom = 0;
     this._zoomTo = 0;
     this._zoomElapsed = ZOOM_DURATION;
 
-    // Readable/Writable gameplay visual mirrors (synced by main.js)
+    // Gameplay visual mirrors (synced by main.js)
     this.showSafeZones = false;
-    this.heat = 0;             // 0..100
-    this.feverTimeLeft = 0;    // seconds
+    this.heat = 0;
+    this.feverTimeLeft = 0;
     this.isHoldingCola = false;
-    this.colaDrinkProgress = 0; // 0..1
+    this.colaDrinkProgress = 0;
+    this.isHoldingStretch = false;
+    this.stretchProgress = 0;
+    this.isHoldingSlurp = false;
+    this.slurpProgress = 0;
+
     this.clearedCount = 0;
+    this.clearedOrder = []; // Ordered list of cleared dish indices for Clean-Plate Tower stack
     this.skewerCount = 0;
+    this.skewerTowerCount = 0;
     this.totalBites = 0;
+
+    // Curved golden arc timing gauge state (jq migration, zero cat paw!)
+    this.goldActive = true;
+    this.goldOscPhase = 0;
+    this.movingAngle = 0;
+    this.prevMovingAngle = 0;
+    this.targetAngle = 0;
+    this.coincidenceFlash = 0;
+    this.coincidenceFlashAngle = 0;
+    this.hasPerfectBite = false;
 
     // 60fps tactile physics & atmosphere state
     this.time = 0;
+    this.slowMoTime = 0;
     this.shakeTime = 0;
     this.shakeDur = 0.12;
     this.shakeMag = 0;
@@ -85,10 +118,11 @@ export class FeastEngine {
     this.dishTugY = 0;
     this.feverFlash = 0;
     this.spicyFlash = 0;
-    this.victoryGlow = 0;
-    this.packUpDim = 0;
+    this.victoryReveal = false;
+    this.packedUpReveal = false;
+    this.packAnimT = 0;
 
-    // Interactive finger-drag pull state
+    // Interactive finger-drag pull state (for chicken free drag)
     this._drag = {
       active: false,
       dishIndex: -1,
@@ -105,9 +139,11 @@ export class FeastEngine {
       strands: [],
     };
 
-    // 60fps particle & steam pools
+    // Pools
     this.particles = [];
     this.steamWisps = [];
+    this.flyingProps = [];
+    this.sfxPopups = [];
     this._seedSteamWisps();
   }
 
@@ -152,7 +188,6 @@ export class FeastEngine {
     this.resetVisuals();
   }
 
-  // Pre-bake a downsampled optical shallow-DoF version of bg_table.webp once (0ms blur cost at 60fps!)
   _bakeSoftBgTable() {
     const bg = this.images.bg_table;
     if (!bg) return;
@@ -164,14 +199,12 @@ export class FeastEngine {
     const ctx = c.getContext("2d");
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    // Match the 1.18x upper-left warm sunlit crop from ui_closeup_mockup.png
     const zoom = 1.18;
     const cw = bg.width / zoom;
     const ch = bg.height / zoom;
     const cx = (bg.width - cw) * 0.46;
-    const cy = (bg.height - ch) * 0.44;
+    const cy = (bg.height - ch) * 0.56; // Gently shifts top curtain slightly upward in macro close-up
     ctx.drawImage(bg, cx, cy, cw, ch, 0, 0, sw, sh);
-    // Second soft resample pass for dreamy macro lens bokeh
     const c2 = document.createElement("canvas");
     c2.width = 110;
     c2.height = 196;
@@ -195,10 +228,27 @@ export class FeastEngine {
     this.feverTimeLeft = 0;
     this.isHoldingCola = false;
     this.colaDrinkProgress = 0;
+    this.isHoldingStretch = false;
+    this.stretchProgress = 0;
+    this.isHoldingSlurp = false;
+    this.slurpProgress = 0;
+
     this.clearedCount = 0;
+    this.clearedOrder = [];
     this.skewerCount = 0;
+    this.skewerTowerCount = 0;
     this.totalBites = 0;
 
+    this.goldActive = true;
+    this.goldOscPhase = 0;
+    this.movingAngle = 0;
+    this.prevMovingAngle = 0;
+    this.targetAngle = 0;
+    this.coincidenceFlash = 0;
+    this.coincidenceFlashAngle = 0;
+    this.hasPerfectBite = false;
+
+    this.slowMoTime = 0;
     this.shakeTime = 0;
     this.shakeMag = 0;
     this.dishScaleSpring = 1;
@@ -207,11 +257,15 @@ export class FeastEngine {
     this.dishTugY = 0;
     this.feverFlash = 0;
     this.spicyFlash = 0;
-    this.victoryGlow = 0;
-    this.packUpDim = 0;
+    this.victoryReveal = false;
+    this.packedUpReveal = false;
+    this.packAnimT = 0;
+
     this._drag.active = false;
     this._drag.strands = [];
     this.particles = [];
+    this.flyingProps = [];
+    this.sfxPopups = [];
 
     for (const ds of this.dishStates) {
       if (ds) resetDishState(ds);
@@ -220,7 +274,41 @@ export class FeastEngine {
   }
 
   // ===========================================================================
-  // Coordinate Mapping & Camera Navigation
+  // Curved Golden Arc Precision Timing API (jq migration)
+  // ===========================================================================
+
+  isInGoldSweetSpot() {
+    if (!this.goldActive || this.cameraMode !== "closeup") return false;
+    if (this.feverTimeLeft > 0) return true;
+    return Math.abs(this.movingAngle - this.targetAngle) <= GAME_CONFIG.goldSweetHalfAngle;
+  }
+
+  triggerCoincidenceFlash() {
+    this.hasPerfectBite = true;
+    this.coincidenceFlash = 1.0;
+    this.coincidenceFlashAngle = this.targetAngle;
+  }
+
+  repositionTargetAngle(dishIdx = 0) {
+    if (dishIdx === 0 && !this.hasPerfectBite) {
+      this.targetAngle = 0;
+      return;
+    }
+    const minT = GAME_CONFIG.goldArcMinAngle + 0.16;
+    const maxT = GAME_CONFIG.goldArcMaxAngle - 0.16;
+    let nextA = this.targetAngle;
+    for (let i = 0; i < 8; i++) {
+      const candidate = minT + Math.random() * (maxT - minT);
+      if (Math.abs(candidate - this.targetAngle) >= 0.28) {
+        nextA = candidate;
+        break;
+      }
+    }
+    this.targetAngle = nextA;
+  }
+
+  // ===========================================================================
+  // Coordinate Mapping & Dual-Camera Navigation
   // ===========================================================================
 
   getLogicalPoint(clientX, clientY) {
@@ -239,9 +327,10 @@ export class FeastEngine {
 
     if (dishIndex === this.activeDishIndex && this.zoomT > 0.0001) {
       const t = this.zoomT;
+      const stretchScale = this.isHoldingStretch ? 1 + this.stretchProgress * 0.05 : 1;
       const cx = lerp(tl.cx, cl.cx, t) + this.dishTugX * t;
       const cy = lerp(tl.cy, cl.cy, t) + this.dishTugY * t;
-      const drawSize = lerp(tl.drawSize, cl.drawSize, t) * lerp(1, this.dishScaleSpring, t);
+      const drawSize = lerp(tl.drawSize, cl.drawSize, t) * lerp(1, this.dishScaleSpring * stretchScale, t);
       const rotDeg = lerp(tl.rotDeg, cl.rotDeg, t);
       return {
         cx,
@@ -253,7 +342,6 @@ export class FeastEngine {
       };
     }
 
-    // Non-selected dishes gently drift outward and fade away during close-up push-in
     let dx = 0;
     let dy = 0;
     if (this.activeDishIndex >= 0 && this.zoomT > 0.001) {
@@ -312,7 +400,6 @@ export class FeastEngine {
     for (let i = 0; i < DISHES.length; i++) {
       const dish = DISHES[i];
       const tl = dish.tableLayout;
-      // Include both dish body AND its name pill right beneath it as one intuitive tap target!
       const dishCenterY = tl.cy + 10;
       const dx = (pt.x - tl.cx) / (tl.hitRx + 8);
       const dy = (pt.y - dishCenterY) / (tl.hitRy + 16);
@@ -345,10 +432,15 @@ export class FeastEngine {
     this._zoomElapsed = 0;
     this._drag.active = false;
     this._drag.strands = [];
+    this.isHoldingStretch = false;
+    this.stretchProgress = 0;
+    this.isHoldingSlurp = false;
+    this.slurpProgress = Math.round((1 - ds.remainingRatio) * 100);
     this.dishScaleSpring = 1;
     this.dishScaleVel = 0;
     this.dishTugX = 0;
     this.dishTugY = 0;
+    this.repositionTargetAngle(dishIndex);
     return true;
   }
 
@@ -360,62 +452,167 @@ export class FeastEngine {
     this._zoomElapsed = 0;
     this._drag.active = false;
     this._drag.strands = [];
+    this.isHoldingStretch = false;
+    this.stretchProgress = 0;
+    this.isHoldingSlurp = false;
     this.dishTugX = 0;
     this.dishTugY = 0;
   }
 
   // ===========================================================================
-  // Core Biting & Interactive Drag-to-Tear API
+  // Core 3D Biting, Auto-Slurp/Stretch Biting & Drag-to-Tear API
   // ===========================================================================
 
-  biteAt(clientX, clientY, { isFever = false, scaleMult = 1.0 } = {}) {
+  biteAt(clientX, clientY, opts = {}) {
     if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
-    const idx = this.activeDishIndex;
-    const ds = this.dishStates[idx];
-    const dish = DISHES[idx];
-    if (!ds || ds.cleared) return null;
-
     const pt = this.getLogicalPoint(clientX, clientY);
-    return this._executeLogicalBite(idx, pt.x, pt.y, { isFever, scaleMult });
+    return this.biteAtLogical(pt.x, pt.y, opts);
   }
 
-  _executeLogicalBite(dishIndex, lx, ly, { isFever = false, scaleMult = 1.0 } = {}) {
+  biteAtLogical(lx, ly, { isFever = false, scaleMult = 1.0, isPerfect = false, sfxWord = "", scoreGain = 0 } = {}) {
+    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
+    return this._executeLogicalBite(this.activeDishIndex, lx, ly, {
+      isFever,
+      scaleMult,
+      isPerfect,
+      sfxWord,
+      scoreGain,
+    });
+  }
+
+  // Smart target selector for hold-to-stretch (Cold Noodle) and continuous hold-to-slurp (Squid)
+  biteAutoTarget(dishIndex, { isFever = false, scaleMult = 1.0, isPerfect = false, sfxWord = "", scoreGain = 0 } = {}) {
+    const ds = this.dishStates[dishIndex];
+    const dish = DISHES[dishIndex];
+    if (!ds || ds.cleared || !dish) return null;
+
+    // Sample a natural remaining edible coordinate on the dish so hold gestures always bite real food!
+    const W = WORK_SIZE;
+    let pickX = W * 0.55;
+    let pickY = W * 0.48;
+    const angleBias = ds.bites * 1.15;
+    let found = false;
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const ang = angleBias + attempt * 0.85;
+      const rad = (0.14 + (attempt % 5) * 0.08) * W;
+      const cx = clamp(W * 0.5 + Math.cos(ang) * rad, 36, W - 36);
+      const cy = clamp(W * 0.5 + Math.sin(ang) * rad * 0.78, 36, W - 36);
+      const idx = ((cy | 0) * W) + (cx | 0);
+      if (ds.remainAlpha[idx] > 0.45 && (!ds.silverRimMask || ds.silverRimMask[idx] < 0.2)) {
+        pickX = cx;
+        pickY = cy;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      // Fallback scan for any remaining edible pixel
+      outer: for (let y = 24; y < W - 24; y += 10) {
+        const row = y * W;
+        for (let x = 24; x < W - 24; x += 10) {
+          if (ds.remainAlpha[row + x] > 0.45 && (!ds.silverRimMask || ds.silverRimMask[row + x] < 0.2)) {
+            pickX = x;
+            pickY = y;
+            break outer;
+          }
+        }
+      }
+    }
+
+    const lp = this._workToLogical(dishIndex, pickX, pickY);
+    return this._executeLogicalBite(dishIndex, lp.x, lp.y, {
+      isFever,
+      scaleMult,
+      isPerfect,
+      sfxWord,
+      scoreGain,
+    });
+  }
+
+  _executeLogicalBite(dishIndex, lx, ly, { isFever = false, scaleMult = 1.0, isPerfect = false, sfxWord = "", scoreGain = 0 } = {}) {
     const ds = this.dishStates[dishIndex];
     const dish = DISHES[dishIndex];
     if (!ds || ds.cleared) return null;
 
+    const prevSkewers = this._computeSkewerCount();
     const wk = this._logicalToWork(dishIndex, lx, ly);
     const res = performBiteOnDish(ds, wk.x, wk.y, { isFever, scaleMult });
     if (!res || !res.hit) return null;
 
-    this.totalBites += 1;
-    this.skewerCount = this._computeSkewerCount();
-    if (res.justCleared) {
-      this.clearedCount = this.dishStates.filter((s) => s && s.cleared).length;
+    // On Tanghulu, a Perfect golden-arc hit or FEVER eats a crisp bonus step ("一口两颗!!")
+    let finalRes = res;
+    if (dish.mode === "crystal" && (isPerfect || isFever) && !ds.cleared && ds.remainingRatio > 0.08) {
+      const follow = performBiteOnDish(ds, wk.x, wk.y, { isFever: true, scaleMult: 1.38 });
+      if (follow && follow.hit) {
+        finalRes = follow;
+      }
     }
 
-    // Soft organic physical rebound + tactile micro-shake!
-    this.dishScaleSpring = res.justCleared ? 1.06 : isFever ? 1.055 : 1.042;
-    this.dishScaleVel = 0;
-    this.shakeDur = res.justCleared ? 0.16 : isFever ? 0.13 : 0.095;
-    this.shakeTime = this.shakeDur;
-    this.shakeMag = res.justCleared ? 5.2 : isFever ? 4.4 : 2.8;
+    this.totalBites += 1;
+    const newSkewers = this._computeSkewerCount();
+    const newlyExposedSkewers = Math.max(0, newSkewers - prevSkewers);
+    this.skewerCount = newSkewers;
 
-    const worldPt = this._workToLogical(dishIndex, res.impactX, res.impactY);
-    this._spawnBiteParticles(ds, worldPt.x, worldPt.y, isFever, res.justCleared);
+    if (dish.mode === "slurp") {
+      this.slurpProgress = Math.round(clamp(1 - ds.remainingRatio, 0, 1) * 100);
+    }
+
+    const isFinalCrystal = dish.mode === "crystal" && finalRes.justCleared;
+    if (isFinalCrystal) {
+      this.slowMoTime = 0.35; // jq iconic glass-shatter slow-mo finale!
+    }
+
+    // Soft organic physical rebound + micro-shake (stronger on Perfect big bite / final crunch)
+    this.dishScaleSpring = isFinalCrystal ? 1.09 : isPerfect || isFever ? 1.075 : 1.045;
+    this.dishScaleVel = 0;
+    this.shakeDur = isFinalCrystal ? 0.24 : isPerfect || isFever ? 0.16 : 0.095;
+    this.shakeTime = this.shakeDur;
+    this.shakeMag = isFinalCrystal ? 7.5 : isPerfect || isFever ? 5.6 : 2.8;
+
+    const worldPt = this._workToLogical(dishIndex, finalRes.impactX, finalRes.impactY);
+    this._spawnBiteParticles(ds, worldPt.x, worldPt.y, isFever, finalRes.justCleared, isPerfect);
+
+    // Launch spinning bamboo skewer(s) straight into the Clean-Plate Tower skewer cup!
+    for (let s = 0; s < newlyExposedSkewers; s++) {
+      this.launchFlyingSkewer(worldPt.x, worldPt.y);
+    }
+
+    // Restrained compact SFX feedback (positioned cleanly near top-right arc or above bite, never blocking food!)
+    if (sfxWord) {
+      const isHighlight = isPerfect || isFever;
+      const popX = isHighlight ? ARC_CX + GOLD_ARC_R - 44 : clamp(worldPt.x, 96, 368);
+      const popY = isHighlight ? ARC_CY + Math.sin(this.targetAngle) * GOLD_ARC_R - 26 : clamp(worldPt.y - 34, 232, 610);
+      this.addSfxPopup(
+        sfxWord,
+        popX,
+        popY,
+        isFever ? "#72efdd" : isPerfect ? "#ffe066" : "#fff4d6",
+        isHighlight ? 26 : 20,
+        scoreGain > 0 ? `+${scoreGain}` : ""
+      );
+    }
+
+    if (finalRes.justCleared) {
+      this.clearedCount = this.dishStates.filter((s) => s && s.cleared).length;
+      if (!this.clearedOrder.includes(dishIndex)) {
+        this.clearedOrder.push(dishIndex);
+      }
+      this.launchDishClearPlate(dishIndex);
+    }
 
     return {
       hit: true,
       dishIndex,
       dishId: dish.id,
-      soundProfile: dish.soundProfile,
-      stage: res.stage,
+      mode: dish.mode,
+      soundType: dish.soundType,
+      stage: finalRes.stage,
       bitesOnDish: ds.bites,
       remainingRatio: ds.remainingRatio,
       progress: clamp(1 - ds.remainingRatio, 0, 1),
-      justCleared: res.justCleared,
+      justCleared: finalRes.justCleared,
       allCleared: this.isAllCleared(),
-      skewerExposed: res.skewerExposed,
+      skewerExposed: newlyExposedSkewers > 0 || finalRes.skewerExposed,
       isFirstBiteOnDish: ds.bites === 1,
       worldX: worldPt.x,
       worldY: worldPt.y,
@@ -448,40 +645,35 @@ export class FeastEngine {
     this._drag.strands = [];
 
     if (onFood && dish.hasPullStrands) {
-      const count = dish.id === "coldnoodle" ? 5 : dish.id === "squid" ? 4 : 3;
+      const count = dish.id === "coldnoodle" ? 5 : 3;
       for (let i = 0; i < count; i++) {
         this._drag.strands.push({
           offX: (Math.random() - 0.5) * 26,
           offY: (Math.random() - 0.5) * 26,
           tipOffX: (Math.random() - 0.5) * 14,
           tipOffY: (Math.random() - 0.5) * 14,
-          thickness: dish.id === "squid" ? 2.2 + Math.random() * 1.4 : 3.2 + Math.random() * 2.8,
+          thickness: 3.2 + Math.random() * 2.8,
           sagFactor: 0.14 + Math.random() * 0.18,
           phase: Math.random() * Math.PI * 2,
         });
       }
     }
 
-    return {
-      active: true,
-      dishIndex: idx,
-      soundProfile: dish.soundProfile,
-    };
+    return { active: true, dishIndex: idx, mode: dish.mode };
   }
 
   moveDrag(clientX, clientY, { isFever = false } = {}) {
     const d = this._drag;
     if (!d.active || this.cameraMode !== "closeup" || d.dishIndex !== this.activeDishIndex) {
-      return { dragging: false, pullDist: 0, snapped: false, biteResult: null, soundProfile: "", speed: 0 };
+      return { dragging: false, pullDist: 0, snapped: false, biteResult: null, speed: 0 };
     }
-
     const idx = d.dishIndex;
     const dish = DISHES[idx];
     const ds = this.dishStates[idx];
     if (!ds || ds.cleared) {
       d.active = false;
       d.strands = [];
-      return { dragging: false, pullDist: 0, snapped: false, biteResult: null, soundProfile: dish.soundProfile, speed: 0 };
+      return { dragging: false, pullDist: 0, snapped: false, biteResult: null, speed: 0 };
     }
 
     const pt = this.getLogicalPoint(clientX, clientY);
@@ -494,7 +686,6 @@ export class FeastEngine {
     const pullDist = Math.hypot(pt.x - d.startLogX, pt.y - d.startLogY);
     if (pullDist > d.maxDist) d.maxDist = pullDist;
 
-    // Gentle elastic tug toward player's finger so food feels warm & plush!
     const pullCap = Math.min(1, pullDist / DRAG_SNAP_DIST);
     if (pullDist > 4) {
       const ux = (pt.x - d.startLogX) / pullDist;
@@ -503,21 +694,16 @@ export class FeastEngine {
       this.dishTugY = uy * 5.2 * pullCap;
     }
 
-    // Auto-snap tear bite when stretched past DRAG_SNAP_DIST!
     if (pullDist >= DRAG_SNAP_DIST) {
       d.didSnap = true;
-      // Spawn elastic recoiling cheese/oil droplets along snapped strands!
       if (d.strands.length > 0) {
         this._spawnSnapDroplets(dish, d.startLogX, d.startLogY, pt.x, pt.y);
       }
-
-      // Bite cleanly right where the tear originated!
       const biteResult = this._executeLogicalBite(idx, d.startLogX, d.startLogY, {
         isFever,
-        scaleMult: 1.08,
+        scaleMult: 1.12,
+        sfxWord: "爆拉!!",
       });
-
-      // Reset anchor for seamless continuous tearing if finger keeps moving!
       d.startLogX = pt.x;
       d.startLogY = pt.y;
       const wk = this._logicalToWork(idx, pt.x, pt.y);
@@ -529,33 +715,14 @@ export class FeastEngine {
         d.active = false;
         d.strands = [];
       }
-
-      return {
-        dragging: true,
-        pullDist,
-        snapped: true,
-        biteResult,
-        soundProfile: dish.soundProfile,
-        speed: clamp(stepSpeed / 12, 0.4, 2.2),
-      };
+      return { dragging: true, pullDist, snapped: true, biteResult, speed: clamp(stepSpeed / 12, 0.4, 2.2) };
     }
-
-    return {
-      dragging: true,
-      pullDist,
-      snapped: false,
-      biteResult: null,
-      soundProfile: dish.soundProfile,
-      speed: clamp(stepSpeed / 12, 0.2, 2.0),
-    };
+    return { dragging: true, pullDist, snapped: false, biteResult: null, speed: clamp(stepSpeed / 12, 0.2, 2.0) };
   }
 
   endDrag(clientX, clientY, { isFever = false } = {}) {
     const d = this._drag;
-    if (!d.active) {
-      return { wasDrag: false, biteResult: null };
-    }
-
+    if (!d.active) return { wasDrag: false, biteResult: null };
     const idx = d.dishIndex;
     const dish = DISHES[idx];
     const maxDist = d.maxDist;
@@ -571,49 +738,112 @@ export class FeastEngine {
     this.dishTugX = 0;
     this.dishTugY = 0;
 
-    // Short tap (< 16px) -> let main.js invoke crisp biteAt()!
     if (!didSnap && maxDist < DRAG_TAP_THRESHOLD) {
       return { wasDrag: false, biteResult: null };
     }
-
-    // Medium drag released without auto-snap -> trigger one satisfying tear-release bite!
     if (!didSnap && maxDist >= DRAG_RELEASE_TEAR && this.cameraMode === "closeup" && idx === this.activeDishIndex) {
-      if (hadStrands) {
-        this._spawnSnapDroplets(dish, startX, startY, curX, curY);
-      }
-      const biteResult = this._executeLogicalBite(idx, startX, startY, {
-        isFever,
-        scaleMult: 0.98,
-      });
+      if (hadStrands) this._spawnSnapDroplets(dish, startX, startY, curX, curY);
+      const biteResult = this._executeLogicalBite(idx, startX, startY, { isFever, scaleMult: 1.05 });
       return { wasDrag: true, biteResult };
     }
-
     return { wasDrag: true, biteResult: null };
   }
 
   // ===========================================================================
-  // Special Atmospheric Triggers & State Queries
+  // Clean-Plate Tower Launchers, Special Visual Triggers & Queries
   // ===========================================================================
+
+  launchDishClearPlate(dishIndex) {
+    const dish = DISHES[dishIndex];
+    const cl = dish?.closeupLayout || { cx: 224, cy: 472 };
+    const stackIdx = Math.max(0, this.clearedOrder.indexOf(dishIndex));
+
+    this.flyingProps.push({
+      type: "plate",
+      x: cl.cx,
+      y: cl.cy,
+      startX: cl.cx,
+      startY: cl.cy,
+      endX: TOWER_X,
+      endY: TOWER_Y - stackIdx * 8.5,
+      t: 0,
+      dur: 0.54,
+      plateColor: dish?.plateColor || "#f4efe6",
+      plateRim: dish?.plateRim || "#d64535",
+    });
+
+    this.addSfxPopup("✨ 光盘 +1", cl.cx + 12, cl.cy - 68, "#ffe066", 30, "一粒不剩!");
+
+    for (let i = 0; i < 20; i++) {
+      const ang = (i / 20) * Math.PI * 2;
+      const spd = 110 + Math.random() * 190;
+      this.particles.push({
+        kind: "goldSpark",
+        x: cl.cx,
+        y: cl.cy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 60,
+        gravity: 220,
+        size: 4.5 + Math.random() * 4.5,
+        alpha: 1,
+        life: 0.62 + Math.random() * 0.25,
+        maxLife: 0.87,
+        rot: Math.random() * Math.PI,
+        vrot: 8,
+      });
+    }
+  }
+
+  launchFlyingSkewer(x, y) {
+    this.skewerTowerCount += 1;
+    this.flyingProps.push({
+      type: "skewer",
+      x,
+      y,
+      startX: x,
+      startY: y,
+      endX: TOWER_X + 36 + (this.skewerTowerCount % 3) * 4,
+      endY: TOWER_Y - 12,
+      t: 0,
+      dur: 0.46,
+      rot: -0.4,
+    });
+  }
+
+  addSfxPopup(text, x, y, color = "#fff4d6", size = 24, sub = "") {
+    if (this.sfxPopups.length >= 5) this.sfxPopups.shift();
+    this.sfxPopups.push({
+      text,
+      sub,
+      x: clamp(x, 86, 412),
+      y: clamp(y, 210, 620),
+      color,
+      size,
+      t: 0,
+      dur: 0.72,
+      rot: (Math.random() - 0.5) * 0.16,
+    });
+  }
 
   triggerFeverVisual() {
     this.feverFlash = 1.0;
-    this.shakeDur = 0.22;
-    this.shakeTime = 0.22;
-    this.shakeMag = 5.5;
+    this.shakeDur = 0.24;
+    this.shakeTime = 0.24;
+    this.shakeMag = 7.0;
+    this.addSfxPopup("哈——❄️ 冰爽暴走!", 234, 342, "#90f1ef", 28, "6秒超大口暴风吸入!");
 
-    // Burst crisp carbonated ice bubbles from lower-right cola area upward
-    for (let i = 0; i < 32; i++) {
-      const fromCola = i < 18;
+    for (let i = 0; i < 36; i++) {
+      const fromCola = i < 16;
       this.particles.push({
         kind: i % 3 === 0 ? "iceCrystal" : "bubble",
-        x: fromCola ? 395 + (Math.random() - 0.5) * 75 : Math.random() * LOGICAL_W,
-        y: fromCola ? 740 + (Math.random() - 0.5) * 55 : LOGICAL_H * 0.85 - Math.random() * 240,
-        vx: (Math.random() - 0.5) * 110,
-        vy: -220 - Math.random() * 290,
-        gravity: -45,
-        size: 3.5 + Math.random() * 6.5,
-        alpha: 0.9,
-        life: 0.65 + Math.random() * 0.55,
+        x: fromCola ? 395 + (Math.random() - 0.5) * 80 : Math.random() * LOGICAL_W,
+        y: fromCola ? 730 + (Math.random() - 0.5) * 60 : LOGICAL_H * 0.85 - Math.random() * 260,
+        vx: (Math.random() - 0.5) * 140,
+        vy: -250 - Math.random() * 320,
+        gravity: -40,
+        size: 4 + Math.random() * 8,
+        alpha: 0.94,
+        life: 0.7 + Math.random() * 0.5,
         maxLife: 1.2,
         rot: Math.random() * Math.PI,
         vrot: (Math.random() - 0.5) * 5,
@@ -625,28 +855,31 @@ export class FeastEngine {
     this.spicyFlash = 1.0;
     this.shakeDur = 0.24;
     this.shakeTime = 0.24;
-    this.shakeMag = 6.2;
+    this.shakeMag = 6.5;
+    this.addSfxPopup("🔥 辣喷火啦!", 234, 358, "#ff7b54", 26, "快长按右下冰可乐!");
   }
 
   triggerPackUpReveal() {
-    this.packUpDim = 0.01;
+    this.packedUpReveal = true;
+    this.packAnimT = 0;
     this.returnToTable();
   }
 
   triggerVictoryReveal() {
-    this.victoryGlow = 1.0;
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      const spd = 85 + Math.random() * 140;
+    this.victoryReveal = true;
+    this.returnToTable();
+    for (let i = 0; i < 26; i++) {
+      const ang = (i / 26) * Math.PI * 2;
+      const spd = 95 + Math.random() * 155;
       this.particles.push({
         kind: "goldSpark",
-        x: LOGICAL_W * 0.5,
+        x: LOGICAL_W * 0.45,
         y: LOGICAL_H * 0.46,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 50,
-        gravity: 160,
-        size: 3.5 + Math.random() * 4.5,
-        alpha: 0.95,
+        vy: Math.sin(ang) * spd - 55,
+        gravity: 170,
+        size: 4 + Math.random() * 4.5,
+        alpha: 0.96,
         life: 0.7 + Math.random() * 0.35,
         maxLife: 1.05,
         rot: Math.random() * Math.PI,
@@ -682,9 +915,10 @@ export class FeastEngine {
       name: dish.name,
       shortName: dish.shortName,
       shortTag: dish.shortTag,
+      mode: dish.mode,
+      soundType: dish.soundType,
       closeupHint: dish.closeupHint,
       finishQuote: dish.finishQuote,
-      soundProfile: dish.soundProfile,
       bites: ds ? ds.bites : 0,
       remainingRatio: rem,
       progress: clamp(1 - rem, 0, 1),
@@ -720,22 +954,21 @@ export class FeastEngine {
         freq: 1.3 + Math.random() * 0.8,
         width: 11 + Math.random() * 12,
         height: 82 + Math.random() * 58,
-        dishHint: i % 4, // Hot dishes: 0, 1, 2, 3 (never 4=tanghulu!)
+        dishHint: i % 4,
         anchorIdx: i,
       });
     }
   }
 
-  _spawnBiteParticles(dishState, wx, wy, isFever, isFinal) {
-    const dish = dishState.dishDef;
+  _spawnBiteParticles(dishState, wx, wy, isFever, isFinal, isPerfect = false) {
     const cfg = dishState.cfg;
+    const big = isPerfect || isFever;
 
-    // 1. Tanghulu faceted amber sugar-glass shards!
     if (cfg.mode === "tanghulu") {
-      const count = isFinal ? 22 : isFever ? 18 : 13;
+      const count = isFinal ? 24 : big ? 19 : 13;
       for (let i = 0; i < count; i++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = 95 + Math.random() * (isFinal ? 260 : 195);
+        const spd = 95 + Math.random() * (isFinal || big ? 260 : 195);
         const rad = 3.5 + Math.random() * 6.5;
         const nv = 3 + ((Math.random() * 3) | 0);
         const poly = [];
@@ -761,16 +994,15 @@ export class FeastEngine {
         });
       }
     } else if (dishState.crumbChips && dishState.crumbChips.length > 0) {
-      // 2. Real-cropped polygonal crumb sprites directly from dish_*.webp!
-      const count = isFinal ? 20 : isFever ? 16 : 11;
+      const count = isFinal ? 20 : big ? 17 : 11;
       for (let i = 0; i < count; i++) {
         const chip = dishState.crumbChips[(Math.random() * dishState.crumbChips.length) | 0];
         const ang = Math.random() * Math.PI * 2;
-        const spd = 80 + Math.random() * (isFinal ? 225 : 175);
+        const spd = 80 + Math.random() * (isFinal || big ? 235 : 175);
         this.particles.push({
           kind: "crumbChip",
           chip,
-          scale: 0.78 + Math.random() * 0.62,
+          scale: 0.74 + Math.random() * 0.58,
           x: wx + (Math.random() - 0.5) * 30,
           y: wy + (Math.random() - 0.5) * 30,
           vx: Math.cos(ang) * spd,
@@ -785,12 +1017,11 @@ export class FeastEngine {
       }
     }
 
-    // 3. Subtle glossy warm oil / molten cheese micro-droplets
-    const dropCount = isFever ? 7 : 4;
+    const dropCount = big ? 8 : 4;
     const dropColor = cfg.dripBody || "rgba(232, 134, 34, 0.85)";
     for (let i = 0; i < dropCount; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 70 + Math.random() * 145;
+      const spd = 70 + Math.random() * (big ? 190 : 145);
       this.particles.push({
         kind: "oilDrop",
         color: dropColor,
@@ -808,20 +1039,20 @@ export class FeastEngine {
       });
     }
 
-    // 4. Subtle cool FEVER ice crystals (zero cartoon noise)
-    if (isFever) {
-      for (let i = 0; i < 6; i++) {
+    if (isFever || isPerfect) {
+      const sparkCount = isFever ? 8 : 5;
+      for (let i = 0; i < sparkCount; i++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = 90 + Math.random() * 160;
+        const spd = 95 + Math.random() * 170;
         this.particles.push({
-          kind: "iceCrystal",
+          kind: isFever ? "iceCrystal" : "goldSpark",
           x: wx + (Math.random() - 0.5) * 24,
           y: wy + (Math.random() - 0.5) * 24,
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd - 105,
           gravity: 190,
           size: 3.5 + Math.random() * 4.2,
-          alpha: 0.88,
+          alpha: 0.9,
           life: 0.45 + Math.random() * 0.25,
           maxLife: 0.7,
           rot: Math.random() * Math.PI,
@@ -856,16 +1087,19 @@ export class FeastEngine {
   }
 
   // ===========================================================================
-  // 60fps Update Loop
+  // 60fps Update Loop (with Tanghulu slow-mo support!)
   // ===========================================================================
 
-  update(dt) {
-    const d = Math.min(0.05, Math.max(0, dt));
+  update(rawDt) {
+    const rd = Math.min(0.05, Math.max(0, rawDt));
+    const d = this.slowMoTime > 0 ? rd * 0.28 : rd;
+    if (this.slowMoTime > 0) this.slowMoTime = Math.max(0, this.slowMoTime - rd);
+
     this.time += d;
 
     // 1. Camera zoom glide (320ms easeOutCubic)
     if (this._zoomElapsed < ZOOM_DURATION) {
-      this._zoomElapsed = Math.min(ZOOM_DURATION, this._zoomElapsed + d);
+      this._zoomElapsed = Math.min(ZOOM_DURATION, this._zoomElapsed + rd);
       const e = easeOutCubic(this._zoomElapsed / ZOOM_DURATION);
       this.zoomT = lerp(this._zoomFrom, this._zoomTo, e);
       if (this._zoomElapsed >= ZOOM_DURATION && this._zoomTo === 0) {
@@ -873,7 +1107,22 @@ export class FeastEngine {
       }
     }
 
-    // 2. Soft damped spring bounce on food bite
+    // 2. Curved golden arc pointer oscillation (only ticks actively in Close-Up!)
+    if (this.goldActive && this.cameraMode === "closeup" && this.activeDishIndex >= 0) {
+      const dish = DISHES[this.activeDishIndex];
+      const gentleMult = dish && (dish.mode === "stretch" || dish.mode === "slurp") ? 0.72 : 1.0;
+      const currentSpeed = (GAME_CONFIG.goldBaseSpeed + this.activeDishIndex * GAME_CONFIG.goldSpeedStep) * gentleMult;
+      this.prevMovingAngle = this.movingAngle;
+      this.goldOscPhase += d * currentSpeed;
+      const osc = 0.5 + 0.5 * Math.sin(this.goldOscPhase);
+      this.movingAngle = lerp(GAME_CONFIG.goldArcMinAngle, GAME_CONFIG.goldArcMaxAngle, osc);
+    }
+
+    if (this.coincidenceFlash > 0) {
+      this.coincidenceFlash = Math.max(0, this.coincidenceFlash - rd * 2.4);
+    }
+
+    // 3. Soft damped spring bounce on food bite
     const springForce = (1 - this.dishScaleSpring) * 195;
     this.dishScaleVel = (this.dishScaleVel + springForce * d) * Math.exp(-14 * d);
     this.dishScaleSpring += this.dishScaleVel * d;
@@ -883,24 +1132,25 @@ export class FeastEngine {
       this.dishTugY *= decay;
     }
 
-    // 3. Micro screen shake & subtle ambient flashes
-    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - d);
-    if (this.feverFlash > 0) this.feverFlash = Math.max(0, this.feverFlash - d * 2.0);
-    if (this.spicyFlash > 0) this.spicyFlash = Math.max(0, this.spicyFlash - d * 2.4);
-    if (this.victoryGlow > 0) this.victoryGlow = Math.max(0, this.victoryGlow - d * 0.55);
-    if (this.packUpDim > 0) this.packUpDim = Math.min(1, this.packUpDim + d * 1.4);
+    // 4. Micro screen shake & atmosphere timers
+    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - rd);
+    if (this.feverFlash > 0) this.feverFlash = Math.max(0, this.feverFlash - rd * 1.45);
+    if (this.spicyFlash > 0) this.spicyFlash = Math.max(0, this.spicyFlash - rd * 1.8);
+    if (this.packedUpReveal && this.packAnimT < 1) {
+      this.packAnimT = Math.min(1, this.packAnimT + rd * 1.8);
+    }
 
-    // 4. Cola hold carbonated fizz micro-bubbles
-    if (this.isHoldingCola && Math.random() < 0.65) {
+    // 5. Cola hold carbonated fizz micro-bubbles
+    if (this.isHoldingCola && Math.random() < 0.7) {
       this.particles.push({
         kind: "bubble",
-        x: 415 + (Math.random() - 0.5) * 44,
-        y: 718 + (Math.random() - 0.5) * 24,
-        vx: (Math.random() - 0.5) * 35,
-        vy: -135 - Math.random() * 145,
+        x: lerp(415, 252, this.colaDrinkProgress) + (Math.random() - 0.5) * 60,
+        y: lerp(718, 468, this.colaDrinkProgress) + (Math.random() - 0.5) * 35,
+        vx: (Math.random() - 0.5) * 45,
+        vy: -145 - Math.random() * 155,
         gravity: -40,
-        size: 2.5 + Math.random() * 4.5,
-        alpha: 0.85,
+        size: 3 + Math.random() * 5,
+        alpha: 0.88,
         life: 0.45 + Math.random() * 0.3,
         maxLife: 0.75,
         rot: 0,
@@ -908,26 +1158,25 @@ export class FeastEngine {
       });
     }
 
-    // 5. Gentle FEVER floating frost sparkles around perimeter
-    if (this.feverTimeLeft > 0 && Math.random() < 0.22) {
-      const onSide = Math.random() < 0.7;
+    // 6. Ambient FEVER frost sparkles
+    if (this.feverTimeLeft > 0 && Math.random() < 0.35) {
       this.particles.push({
         kind: "iceCrystal",
-        x: onSide ? (Math.random() < 0.5 ? 18 + Math.random() * 48 : LOGICAL_W - 18 - Math.random() * 48) : Math.random() * LOGICAL_W,
-        y: LOGICAL_H * 0.84,
-        vx: (Math.random() - 0.5) * 28,
-        vy: -95 - Math.random() * 110,
-        gravity: -15,
-        size: 2.8 + Math.random() * 3.5,
-        alpha: 0.75,
-        life: 0.9 + Math.random() * 0.6,
-        maxLife: 1.5,
+        x: 30 + Math.random() * (LOGICAL_W - 60),
+        y: 180 + Math.random() * 560,
+        vx: (Math.random() - 0.5) * 40,
+        vy: -60 - Math.random() * 85,
+        gravity: -20,
+        size: 3 + Math.random() * 4.5,
+        alpha: 0.85,
+        life: 0.55 + Math.random() * 0.3,
+        maxLife: 0.85,
         rot: Math.random() * Math.PI,
-        vrot: (Math.random() - 0.5) * 4,
+        vrot: 4,
       });
     }
 
-    // 6. Update slow viscous 3D drips & elastic cheese strands on active dishes
+    // 7. Update slow viscous 3D drips & auto-bridged cheese strands
     for (let i = 0; i < this.dishStates.length; i++) {
       const ds = this.dishStates[i];
       if (!ds || ds.cleared) continue;
@@ -936,17 +1185,13 @@ export class FeastEngine {
         const dr = ds.drips[j];
         const rem = dr.targetLen - dr.len;
         if (rem > 0.25) {
-          // Viscous gravity creep: starts gently, eases smoothly as bulb reaches table!
           dr.len += Math.min(rem, dr.speed * (0.28 + 0.72 * (rem / dr.targetLen)) * d);
         } else if (!dr.stained) {
           dr.stained = true;
-          const tipX = dr.x + dr.nx * dr.len;
-          const tipY = dr.y + dr.ny * dr.len;
-          stampOilDroplet(ds, tipX, tipY, dr.width * 1.15);
+          stampOilDroplet(ds, dr.x + dr.nx * dr.len, dr.y + dr.ny * dr.len, dr.width * 1.15);
         }
       }
 
-      // Prune strands whose endpoints got eaten by later bites & animate gentle sag
       for (let j = ds.strands.length - 1; j >= 0; j--) {
         const st = ds.strands[j];
         st.age += d;
@@ -958,7 +1203,29 @@ export class FeastEngine {
       }
     }
 
-    // 7. Update flying particles
+    // 8. Update flying plates & bamboo skewers
+    for (let i = this.flyingProps.length - 1; i >= 0; i--) {
+      const fp = this.flyingProps[i];
+      fp.t += d / fp.dur;
+      if (fp.t >= 1) {
+        this.flyingProps.splice(i, 1);
+        continue;
+      }
+      const et = easeOutCubic(fp.t);
+      fp.x = lerp(fp.startX, fp.endX, et);
+      fp.y = lerp(fp.startY, fp.endY, et) - Math.sin(fp.t * Math.PI) * 90;
+      fp.rot = (fp.rot || 0) + d * 9;
+    }
+
+    // 9. Update restrained compact SFX popups
+    for (let i = this.sfxPopups.length - 1; i >= 0; i--) {
+      const s = this.sfxPopups[i];
+      s.t += rd / s.dur;
+      s.y -= 44 * rd;
+      if (s.t >= 1) this.sfxPopups.splice(i, 1);
+    }
+
+    // 10. Update flying particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= d;
@@ -973,7 +1240,7 @@ export class FeastEngine {
       p.alpha = clamp(p.life / (p.maxLife * 0.45), 0, 1);
     }
 
-    // 8. Advance delicate rising steam wisps
+    // 11. Advance delicate rising steam wisps
     for (let i = 0; i < this.steamWisps.length; i++) {
       const sw = this.steamWisps[i];
       sw.t += sw.speed * d;
@@ -985,7 +1252,7 @@ export class FeastEngine {
   }
 
   // ===========================================================================
-  // 60fps GPU-Accelerated Render Pipeline
+  // 60fps Render Pipeline
   // ===========================================================================
 
   render() {
@@ -993,50 +1260,102 @@ export class FeastEngine {
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
 
-    // Subtle micro-shake on bite impact
     if (this.shakeTime > 0 && this.shakeMag > 0) {
       const ratio = this.shakeTime / (this.shakeDur || 0.1);
       const amp = this.shakeMag * ratio * ratio;
       ctx.translate((Math.random() - 0.5) * 2 * amp, (Math.random() - 0.5) * 2 * amp);
     }
 
-    // 1. Rustic sunlit walnut table background (smooth 1.0 -> 1.18 optical push-in + subtle shallow DoF + cinema vignette)
+    // 1. Blended Izakaya Curtain + Rustic Sunlit Walnut Table Backdrop
     this._renderBackground(ctx);
 
-    // 2. Render dishes (non-selected first, selected dish on top so push-in is clean!)
     if (this.assetsReady) {
-      for (let i = 0; i < this.dishStates.length; i++) {
-        if (i === this.activeDishIndex) continue;
-        const tf = this._getDishTransform(i);
-        if (tf.alpha > 0.01) {
-          this._renderDish(ctx, i, tf);
+      // 2. Clean-Plate & Bamboo Skewer Tower (upper-right, jq migration!)
+      this._drawCleanPlateTower(ctx);
+
+      // 3. Render dishes (non-selected first, selected dish on top)
+      if (!this.victoryReveal && !this.packedUpReveal) {
+        for (let i = 0; i < this.dishStates.length; i++) {
+          if (i === this.activeDishIndex) continue;
+          const tf = this._getDishTransform(i);
+          if (tf.alpha > 0.01) {
+            this._renderDish(ctx, i, tf);
+          }
+        }
+        if (this.activeDishIndex >= 0 && this.activeDishIndex < this.dishStates.length) {
+          this._renderDish(ctx, this.activeDishIndex, this._getDishTransform(this.activeDishIndex));
+        }
+      } else {
+        // Still show gleaming empty plates/skewers/oil subtly behind victory/pack-up reveal
+        for (let i = 0; i < this.dishStates.length; i++) {
+          const tf = this._getDishTransform(i);
+          if (tf.alpha > 0.01) {
+            this._renderDish(ctx, i, tf);
+          }
         }
       }
-      if (this.activeDishIndex >= 0 && this.activeDishIndex < this.dishStates.length) {
-        this._renderDish(ctx, this.activeDishIndex, this._getDishTransform(this.activeDishIndex));
+
+      // 4. Close-Up Mode Overlays: Curved Golden Arc Gauge + Squid Slurp Ring + Cheese Pull / Slurp Strands
+      if (this.zoomT > 0.35 && this.activeDishIndex >= 0 && !this.victoryReveal && !this.packedUpReveal) {
+        const activeDs = this.dishStates[this.activeDishIndex];
+        const activeDish = DISHES[this.activeDishIndex];
+        const closeAlpha = clamp((this.zoomT - 0.35) / 0.45, 0, 1);
+
+        if (activeDs && !activeDs.cleared) {
+          if (activeDish.mode === "slurp") {
+            this._drawSquidSlurpRing(ctx, closeAlpha, activeDs);
+          }
+          this._drawGoldenTimingGuide(ctx, closeAlpha);
+        }
+        if (this.isHoldingStretch) {
+          this._drawCheesePullStrands(ctx);
+        }
+        if (this.isHoldingSlurp) {
+          this._drawVermicelliSlurp(ctx);
+        }
       }
 
-      // 3. Delicate rising warm steam (anchored tightly to fresh hot cross-sections; OFF on tanghulu!)
-      this._renderSteam(ctx);
+      // 5. Flying Empty Plates & Bamboo Skewers arcing to Clean-Plate Tower
+      this._drawFlyingProps(ctx);
 
-      // 4. Table-view frosted dish name capsules (smoothly fade out when pushing into close-up!)
-      if (this.zoomT < 0.55) {
+      // 6. Delicate Rising Hot Steam (anchored tightly to fresh hot cross-sections; OFF on tanghulu!)
+      if (!this.victoryReveal && !this.packedUpReveal) {
+        this._renderSteam(ctx);
+      }
+
+      // 7. Table-view frosted dish name capsules (smoothly fade out on zoom-in)
+      if (this.zoomT < 0.55 && !this.victoryReveal && !this.packedUpReveal) {
         this._renderTableDishPills(ctx, clamp(1 - this.zoomT * 2.2, 0, 1));
       }
 
-      // 5. Active finger-drag elastic cheese / vermicelli pull strands!
-      if (this._drag.active && this._drag.strands.length > 0) {
+      // 8. Active finger-drag elastic cheese strands (for free drag on chicken)
+      if (this._drag.active && this._drag.strands.length > 0 && !this.isHoldingStretch) {
         this._renderActiveDragStrands(ctx);
       }
 
-      // 6. Flying real-cropped crumb sprites, amber sugar-glass shards, oil drops & ice bubbles
+      // 9. Spotless Victory Sparkles / Zero-Waste Packed Bento Box (jq migration!)
+      if (this.victoryReveal) {
+        this._drawSpotlessVictoryTable(ctx);
+      } else if (this.packedUpReveal) {
+        this._drawPackedBentoReveal(ctx);
+      }
+
+      // 10. Foreground Iced Cola Hold-to-Gulp Animation (jq migration!)
+      if (this.isHoldingCola) {
+        this._drawColaPourEffect(ctx);
+      }
+
+      // 11. Flying Crumb Sprites, Glass Shards, Oil Drops, Bubbles & Ice Crystals
       this._renderParticles(ctx);
+
+      // 12. Restrained Compact SFX Popups (zero scrolling danmaku!)
+      this._drawSfxPopups(ctx);
     }
 
-    // 7. Subtle edge atmospheric overlays (FEVER cool frost shimmer / spicy warmth / pack-up veil)
+    // 13. jq Atmosphere Overlays (Spicy Red Haze, Cute Spicy Puff, Icy FEVER Border Wave)
     this._renderAtmosphericOverlays(ctx);
 
-    // 8. Optional Douyin safe-zone technical guidelines
+    // 14. Optional Douyin Safe-Zone Guide
     if (this.showSafeZones) {
       this._renderSafeZones(ctx);
     }
@@ -1051,13 +1370,12 @@ export class FeastEngine {
       const cw = bg.width / zoom;
       const ch = bg.height / zoom;
       const sx = (bg.width - cw) * 0.46;
-      const sy = (bg.height - ch) * 0.44;
+      const sy = (bg.height - ch) * 0.56;
       ctx.drawImage(bg, sx, sy, cw, ch, 0, 0, LOGICAL_W, LOGICAL_H);
 
-      // Smooth optical shallow-DoF background softness when zoomed into macro close-up!
       if (this.bgBlurCanvas && this.zoomT > 0.04) {
         ctx.save();
-        ctx.globalAlpha = this.zoomT * 0.58;
+        ctx.globalAlpha = this.zoomT * 0.55;
         ctx.drawImage(this.bgBlurCanvas, 0, 0, LOGICAL_W, LOGICAL_H);
         ctx.restore();
       }
@@ -1066,51 +1384,649 @@ export class FeastEngine {
       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
     }
 
-    // Soft warm key-light glow from upper-left matching bg_table.webp sunbeams
+    // Warm sunlit key-light glow from upper-left
     const keyGrad = ctx.createRadialGradient(
       LOGICAL_W * 0.24,
-      LOGICAL_H * 0.30,
+      LOGICAL_H * 0.32,
       20,
       LOGICAL_W * 0.24,
-      LOGICAL_H * 0.30,
+      LOGICAL_H * 0.32,
       LOGICAL_W * 0.92
     );
-    const warmA = lerp(0.09, 0.12, this.zoomT);
+    const warmA = lerp(0.08, 0.11, this.zoomT);
     keyGrad.addColorStop(0, `rgba(255, 200, 118, ${warmA.toFixed(3)})`);
     keyGrad.addColorStop(0.6, `rgba(255, 170, 84, ${(warmA * 0.32).toFixed(3)})`);
     keyGrad.addColorStop(1, "rgba(255, 170, 84, 0)");
     ctx.fillStyle = keyGrad;
     ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-    // Smooth elliptical cinema vignette (0.34 in table -> 0.52 in close-up for crisp focus!)
-    const vigStr = lerp(0.34, 0.52, this.zoomT);
+    // Cinema edge vignette (keeps top curtain warm & legible in Table View!)
+    const vigStr = lerp(0.28, 0.50, this.zoomT);
     const vig = ctx.createRadialGradient(
       LOGICAL_W * 0.5,
-      LOGICAL_H * 0.49,
-      LOGICAL_W * 0.30,
+      LOGICAL_H * 0.50,
+      LOGICAL_W * 0.32,
       LOGICAL_W * 0.5,
       LOGICAL_H * 0.5,
       LOGICAL_H * 0.68
     );
     vig.addColorStop(0, "rgba(14, 6, 2, 0)");
-    vig.addColorStop(0.65, `rgba(14, 6, 2, ${(vigStr * 0.32).toFixed(3)})`);
+    vig.addColorStop(0.65, `rgba(14, 6, 2, ${(vigStr * 0.30).toFixed(3)})`);
     vig.addColorStop(1, `rgba(12, 5, 2, ${vigStr.toFixed(3)})`);
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-    // Gentle top & bottom margin scrim for crystal-clear frosted HUD & caption legibility
-    const topScrim = ctx.createLinearGradient(0, 0, 0, LOGICAL_H * 0.22);
-    topScrim.addColorStop(0, `rgba(14, 6, 2, ${lerp(0.24, 0.34, this.zoomT).toFixed(3)})`);
-    topScrim.addColorStop(1, "rgba(14, 6, 2, 0)");
-    ctx.fillStyle = topScrim;
-    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H * 0.22);
-
-    const botScrim = ctx.createLinearGradient(0, LOGICAL_H * 0.72, 0, LOGICAL_H);
+    // Bottom margin scrim for crisp editorial caption & cola contrast
+    const botScrim = ctx.createLinearGradient(0, LOGICAL_H * 0.74, 0, LOGICAL_H);
     botScrim.addColorStop(0, "rgba(14, 6, 2, 0)");
-    botScrim.addColorStop(1, `rgba(12, 5, 2, ${lerp(0.28, 0.50, this.zoomT).toFixed(3)})`);
+    botScrim.addColorStop(1, `rgba(12, 5, 2, ${lerp(0.26, 0.48, this.zoomT).toFixed(3)})`);
     ctx.fillStyle = botScrim;
-    ctx.fillRect(0, LOGICAL_H * 0.72, LOGICAL_W, LOGICAL_H * 0.28);
+    ctx.fillRect(0, LOGICAL_H * 0.74, LOGICAL_W, LOGICAL_H * 0.26);
   }
+
+  // ===========================================================================
+  // jq Migrated: Clean-Plate & Bamboo Skewer Tower + Flying Props
+  // ===========================================================================
+
+  _drawCleanPlateTower(ctx) {
+    if (this.clearedOrder.length === 0 && this.skewerTowerCount === 0) return;
+
+    ctx.save();
+    ctx.translate(TOWER_X, TOWER_Y);
+    ctx.scale(0.80, 0.80);
+
+    // Warm grounding shadow on walnut wood
+    ctx.fillStyle = "rgba(12, 5, 2, 0.48)";
+    ctx.beginPath();
+    ctx.ellipse(2, 13, 50, 21, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stacked gleaming empty ceramic plates in exact order cleared
+    for (let i = 0; i < this.clearedOrder.length; i++) {
+      const dish = DISHES[this.clearedOrder[i]];
+      const py = -i * 10;
+      ctx.fillStyle = dish?.plateRim || "#c94c38";
+      ctx.beginPath();
+      ctx.ellipse(0, py + 4, 44, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = dish?.plateColor || "#f5efe6";
+      ctx.beginPath();
+      ctx.ellipse(0, py, 44, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (i === this.clearedOrder.length - 1) {
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(-13, py - 2, 15, Math.PI * 1.1, Math.PI * 1.65);
+        ctx.stroke();
+      }
+    }
+
+    // Wooden bamboo skewer cup beside the plate stack
+    if (this.skewerTowerCount > 0) {
+      ctx.save();
+      ctx.translate(45, -4);
+      for (let s = 0; s < this.skewerTowerCount; s++) {
+        const ang = -0.34 + (s % 5) * 0.17;
+        ctx.save();
+        ctx.rotate(ang);
+        ctx.strokeStyle = "#e8c488";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 4);
+        ctx.lineTo(0, -44 - (s % 2) * 8);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = "#7a4726";
+      ctx.strokeStyle = "#3f200f";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-13, -8, 26, 28, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Crisp warm gold badge under tower
+    ctx.font = '700 13.5px "PingFang SC", system-ui, -apple-system, sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(18, 9, 4, 0.72)";
+    ctx.fillText(`✨ 光盘 ×${this.clearedOrder.length}`, 1, 32);
+    ctx.fillStyle = "rgba(255, 224, 102, 0.96)";
+    ctx.fillText(`✨ 光盘 ×${this.clearedOrder.length}`, 0, 31);
+
+    ctx.restore();
+  }
+
+  _drawFlyingProps(ctx) {
+    for (const fp of this.flyingProps) {
+      ctx.save();
+      ctx.translate(fp.x, fp.y);
+      if (fp.type === "plate") {
+        const sc = lerp(0.92, 0.30, easeOutCubic(fp.t));
+        ctx.scale(sc, sc);
+        this._drawCeramicPlate(ctx, 0, 0, 126, 88, fp.plateColor, fp.plateRim);
+      } else if (fp.type === "skewer") {
+        ctx.rotate(fp.rot);
+        ctx.strokeStyle = "#f0cb8b";
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-40, 0);
+        ctx.lineTo(40, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  _drawCeramicPlate(ctx, cx, cy, rx, ry, fill, rim) {
+    ctx.save();
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 5, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx * 0.96, ry * 0.95, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx * 0.78, ry * 0.76, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx * 0.87, ry * 0.86, 0, Math.PI * 1.12, Math.PI * 1.48);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ===========================================================================
+  // jq Migrated: Curved Golden Arc Precision Timing Gauge (Zero Cat Paw!)
+  // ===========================================================================
+
+  _drawGoldenTimingGuide(ctx, alphaScale = 1) {
+    if (!this.goldActive || this.isHoldingCola || alphaScale <= 0.02) return;
+
+    const dish = DISHES[this.activeDishIndex];
+    const isSoft = dish && (dish.mode === "stretch" || dish.mode === "slurp");
+    const isFever = this.feverTimeLeft > 0;
+    const sweet = this.isInGoldSweetSpot();
+    const minA = GAME_CONFIG.goldArcMinAngle;
+    const maxA = GAME_CONFIG.goldArcMaxAngle;
+    const halfA = GAME_CONFIG.goldSweetHalfAngle;
+    const R = GOLD_ARC_R;
+
+    const targetX = ARC_CX + Math.cos(this.targetAngle) * R;
+    const targetY = ARC_CY + Math.sin(this.targetAngle) * R;
+    const orbX = ARC_CX + Math.cos(this.movingAngle) * R;
+    const orbY = ARC_CY + Math.sin(this.movingAngle) * R;
+
+    ctx.save();
+    ctx.globalAlpha = alphaScale * (isSoft ? 0.72 : 0.96);
+    ctx.lineCap = "round";
+
+    // 1. Lacquer & gold curved channel cleanly right of the food (never obscuring food!)
+    ctx.strokeStyle = "rgba(12, 5, 2, 0.54)";
+    ctx.lineWidth = 17;
+    ctx.beginPath();
+    ctx.arc(ARC_CX + 2, ARC_CY + 3, R, minA, maxA);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(42, 20, 10, 0.84)";
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.arc(ARC_CX, ARC_CY, R, minA, maxA);
+    ctx.stroke();
+
+    // Subtle inner & outer gold rim trim
+    ctx.strokeStyle = "rgba(255, 208, 126, 0.36)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(ARC_CX, ARC_CY, R + 7, minA, maxA);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ARC_CX, ARC_CY, R - 7, minA, maxA);
+    ctx.stroke();
+
+    // Golden end-beads framing the arc
+    [minA, maxA].forEach((endA) => {
+      const ex = ARC_CX + Math.cos(endA) * R;
+      const ey = ARC_CY + Math.sin(endA) * R;
+      ctx.fillStyle = "#d9a04a";
+      ctx.beginPath();
+      ctx.arc(ex, ey, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // 2. Target sweet arc segment
+    const segStart = Math.max(minA, this.targetAngle - halfA);
+    const segEnd = Math.min(maxA, this.targetAngle + halfA);
+    ctx.save();
+    if (sweet || isFever) {
+      ctx.shadowColor = isFever ? "#72efdd" : "#ffd60a";
+      ctx.shadowBlur = 16;
+    }
+    ctx.strokeStyle = isFever
+      ? "rgba(144, 241, 239, 0.85)"
+      : sweet
+      ? "#ffe66d"
+      : "rgba(255, 198, 70, 0.56)";
+    ctx.lineWidth = sweet ? 10.5 : 9.5;
+    ctx.beginPath();
+    ctx.arc(ARC_CX, ARC_CY, R, segStart, segEnd);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Target coincidence emblem (crisp diamond -> glowing 4-point star when aligned!)
+    const tickInX = ARC_CX + Math.cos(this.targetAngle) * (R - 11);
+    const tickInY = ARC_CY + Math.sin(this.targetAngle) * (R - 11);
+    const tickOutX = ARC_CX + Math.cos(this.targetAngle) * (R + 11);
+    const tickOutY = ARC_CY + Math.sin(this.targetAngle) * (R + 11);
+    ctx.strokeStyle = sweet || isFever ? "#fff9d6" : "#ffd166";
+    ctx.lineWidth = sweet ? 2.8 : 2;
+    ctx.beginPath();
+    ctx.moveTo(tickInX, tickInY);
+    ctx.lineTo(tickOutX, tickOutY);
+    ctx.stroke();
+
+    if (sweet) {
+      ctx.save();
+      ctx.shadowColor = isFever ? "#72efdd" : "#ffe066";
+      ctx.shadowBlur = 18;
+      this._drawFourPointStar(ctx, targetX, targetY, 13.5, "#fffbe6");
+      ctx.restore();
+    } else {
+      this._drawDiamond(ctx, targetX, targetY, 7.2, "#ffe066");
+    }
+
+    // 4. Moving golden comet pointer + glowing arc tail
+    const dir = Math.sign(this.movingAngle - this.prevMovingAngle) || 1;
+    const tailA = clamp(this.movingAngle - dir * 0.16, minA, maxA);
+    const tailStart = Math.min(tailA, this.movingAngle);
+    const tailEnd = Math.max(tailA, this.movingAngle);
+    const pointerColor = isFever ? "#a8f0ff" : sweet ? "#ffffff" : "#ffe066";
+    const pointerGlow = isFever ? "#00b4d8" : sweet ? "#ffd60a" : "#ff9f1c";
+
+    if (Math.abs(tailEnd - tailStart) > 0.01) {
+      ctx.strokeStyle = isFever ? "rgba(168, 240, 255, 0.55)" : "rgba(255, 224, 102, 0.62)";
+      ctx.lineWidth = 5.5;
+      ctx.beginPath();
+      ctx.arc(ARC_CX, ARC_CY, R, tailStart, tailEnd);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.shadowColor = pointerGlow;
+    ctx.shadowBlur = sweet || isFever ? 16 : 9;
+    ctx.fillStyle = pointerColor;
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, sweet ? 9.2 : 6.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 5. Brief micro-hint beneath the lower arc tip until first Perfect big bite
+    if (!this.hasPerfectBite && !isSoft) {
+      const hintX = ARC_CX + Math.cos(maxA) * R + 6;
+      const hintY = ARC_CY + Math.sin(maxA) * R + 22;
+      ctx.font = '800 12.5px "PingFang SC", system-ui, -apple-system, sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillStyle = sweet ? "#ffffff" : "#ffe066";
+      ctx.strokeStyle = "#3a1909";
+      ctx.lineWidth = 3.5;
+      const hint = sweet ? "✨ 就现在!" : "✨ 重合=超大口";
+      ctx.strokeText(hint, hintX, hintY);
+      ctx.fillText(hint, hintX, hintY);
+    }
+
+    // 6. Coincidence hit starburst right on the arc!
+    if (this.coincidenceFlash > 0) {
+      const f = this.coincidenceFlash;
+      const fx = ARC_CX + Math.cos(this.coincidenceFlashAngle) * R;
+      const fy = ARC_CY + Math.sin(this.coincidenceFlashAngle) * R;
+      ctx.save();
+      ctx.globalAlpha = f * alphaScale;
+
+      ctx.strokeStyle = "#fff9d6";
+      ctx.lineWidth = 13 * f;
+      ctx.beginPath();
+      ctx.arc(
+        ARC_CX,
+        ARC_CY,
+        R,
+        Math.max(minA, this.coincidenceFlashAngle - halfA),
+        Math.min(maxA, this.coincidenceFlashAngle + halfA)
+      );
+      ctx.stroke();
+
+      const ringR = 12 + (1 - f) * 52;
+      ctx.strokeStyle = "#ffe066";
+      ctx.lineWidth = 4 * f;
+      ctx.beginPath();
+      ctx.arc(fx, fy, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      this._drawFourPointStar(ctx, fx, fy, 17 + (1 - f) * 16, "#ffffff");
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // ===========================================================================
+  // jq Migrated: Cheese Stretch Strands, Vermicelli Slurp, Cola Pour & Finale FX
+  // ===========================================================================
+
+  _drawCheesePullStrands(ctx) {
+    const p = clamp(this.stretchProgress, 0, 1);
+    const dish = DISHES[this.activeDishIndex];
+    const hx = dish?.closeupLayout.cx ?? 222;
+    const hy = dish?.closeupLayout.cy ?? 472;
+    const liftY = hy - 32 - p * 165;
+    const isGold = p >= 0.58 && p <= 0.92;
+
+    ctx.save();
+    const offsets = [-34, 0, 32];
+    offsets.forEach((ox, idx) => {
+      const startX = hx + ox * 0.8;
+      const startY = hy + 6;
+      const endX = hx + ox * (0.28 + 0.1 * Math.sin(this.time * 12 + idx));
+      const endY = liftY;
+      const ctrlX = (startX + endX) / 2 + Math.sin(this.time * 8 + idx * 2) * 14;
+      const ctrlY = (startY + endY) / 2 + 12;
+
+      ctx.strokeStyle = isGold ? "#ffe066" : "#f6b93b";
+      ctx.lineWidth = Math.max(5, (15 - p * 6) * (idx === 1 ? 1.25 : 0.85));
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#fff8d6";
+      ctx.lineWidth = Math.max(2, 5 - p * 2);
+      ctx.beginPath();
+      ctx.moveTo(startX - 2, startY);
+      ctx.quadraticCurveTo(ctrlX - 3, ctrlY, endX - 2, endY);
+      ctx.stroke();
+    });
+
+    // Tension bar right above pulled cheese
+    const barW = 186;
+    const barH = 16;
+    const bx = hx - barW / 2;
+    const by = Math.max(210, liftY - 42);
+
+    ctx.fillStyle = "rgba(28, 16, 10, 0.84)";
+    ctx.beginPath();
+    ctx.roundRect(bx - 4, by - 4, barW + 8, barH + 8, 12);
+    ctx.fill();
+
+    // Gold sweet zone (58% - 92%)
+    ctx.fillStyle = "rgba(255, 214, 64, 0.35)";
+    ctx.fillRect(bx + barW * 0.58, by, barW * 0.34, barH);
+    ctx.strokeStyle = "#ffe066";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx + barW * 0.58, by, barW * 0.34, barH);
+
+    ctx.fillStyle = isGold ? "#ffe066" : "#ff9f1c";
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW * p, barH, 8);
+    ctx.fill();
+
+    ctx.fillStyle = isGold ? "#ffe066" : "#fff5e4";
+    ctx.font = '800 15px "PingFang SC", system-ui, -apple-system, sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText(isGold ? "✨ 松手爆拉!!" : "🧀 拉丝蓄力中...", hx, by - 10);
+    ctx.restore();
+  }
+
+  _drawSquidSlurpRing(ctx, alphaScale, ds) {
+    const dish = DISHES[this.activeDishIndex];
+    const hx = dish?.closeupLayout.cx ?? 220;
+    const hy = dish?.closeupLayout.cy ?? 472;
+    const pct = clamp(1 - ds.remainingRatio, 0, 1);
+    if (pct <= 0.01 && !this.isHoldingSlurp) return;
+
+    ctx.save();
+    ctx.globalAlpha = alphaScale * (this.isHoldingSlurp ? 0.9 : 0.55);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 162, -Math.PI / 2, Math.PI * 1.5);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#ffd166";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(hx, hy, 162, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawVermicelliSlurp(ctx) {
+    const dish = DISHES[this.activeDishIndex];
+    const hx = dish?.closeupLayout.cx ?? 220;
+    const hy = dish?.closeupLayout.cy ?? 472;
+
+    ctx.save();
+    for (let i = 0; i < 6; i++) {
+      const baseX = hx + (i - 2.5) * 26;
+      const baseY = hy + 18 + Math.sin(this.time * 18 + i) * 10;
+      const mouthX = hx + (i - 2.5) * 10;
+      const mouthY = hy + 210;
+      const wave1 = Math.sin(this.time * 24 + i * 1.4) * 22;
+      const wave2 = Math.cos(this.time * 21 + i * 1.9) * 18;
+
+      ctx.strokeStyle = "rgba(255, 224, 150, 0.85)";
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(baseX, baseY);
+      ctx.bezierCurveTo(baseX + wave1, baseY + 65, mouthX + wave2, baseY + 135, mouthX, mouthY);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(255, 252, 235, 0.92)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(baseX - 1, baseY);
+      ctx.bezierCurveTo(baseX + wave1 - 1, baseY + 65, mouthX + wave2 - 1, baseY + 135, mouthX - 1, mouthY);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawColaPourEffect(ctx) {
+    const p = clamp(this.colaDrinkProgress, 0, 1);
+    const cola = this.images.prop_cola;
+    const targetX = 246;
+    const targetY = 468;
+
+    ctx.save();
+    const cx = lerp(415, targetX, easeOutCubic(p));
+    const cy = lerp(736, targetY, easeOutCubic(p));
+    const tilt = -0.32 * p;
+    ctx.translate(cx, cy);
+    ctx.rotate(tilt);
+    const sc = 0.62 + p * 0.38;
+    ctx.scale(sc, sc);
+    if (cola) {
+      ctx.drawImage(cola, -cola.width / 2, -cola.height / 2);
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(144, 241, 239, 0.95)";
+    ctx.lineWidth = 8;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(targetX, targetY, 92, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
+    ctx.stroke();
+
+    this._drawPillBubble(ctx, "🧊 吨！吨！吨！", "#00b4d8", "#ffffff", 20, targetX, targetY - 106);
+    ctx.restore();
+  }
+
+  _drawSpotlessVictoryTable(ctx) {
+    ctx.save();
+    const pulse = 0.75 + Math.sin(this.time * 4) * 0.25;
+    ctx.translate(238, 468);
+
+    ctx.fillStyle = `rgba(255, 240, 180, ${0.14 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 165, 115, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    [
+      [-74, -38, 18],
+      [72, -24, 15],
+      [-22, 50, 13],
+      [46, 44, 17],
+    ].forEach(([sx, sy, sr], idx) => {
+      const s = sr * (0.7 + 0.35 * Math.sin(this.time * 5 + idx * 1.5));
+      this._drawFourPointStar(ctx, sx, sy, s, "#fff6cc");
+    });
+
+    this._drawPillBubble(ctx, "✨ 全桌光盘 · 桌面反光太治愈了！", "#f59e0b", "#fffef8", 18, 0, -8);
+    ctx.restore();
+  }
+
+  _drawPackedBentoReveal(ctx) {
+    const t = easeOutBack(this.packAnimT);
+    ctx.save();
+    ctx.translate(238, 468);
+    ctx.scale(t, t);
+
+    ctx.fillStyle = "rgba(15, 7, 3, 0.48)";
+    ctx.beginPath();
+    ctx.ellipse(0, 56, 122, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#e2b07a";
+    ctx.strokeStyle = "#6c3f1d";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(-105, -52, 210, 108, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#f0c896";
+    ctx.beginPath();
+    ctx.roundRect(-114, -68, 228, 42, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#d94130";
+    ctx.fillRect(-18, -68, 36, 124);
+    ctx.fillStyle = "#fff8eb";
+    ctx.beginPath();
+    ctx.roundRect(-64, -10, 128, 36, 10);
+    ctx.fill();
+    ctx.fillStyle = "#9c281c";
+    ctx.font = '800 16px "PingFang SC", system-ui, -apple-system, sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText("📦 粒米不浪费", 0, 14);
+
+    ctx.restore();
+  }
+
+  _drawSfxPopups(ctx) {
+    if (this.sfxPopups.length === 0) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const s of this.sfxPopups) {
+      const scale = s.t < 0.22 ? easeOutBack(s.t / 0.22) : 1 + (s.t - 0.22) * 0.08;
+      const alpha = s.t > 0.62 ? clamp(1 - (s.t - 0.62) / 0.38, 0, 1) : 1;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.rot);
+      ctx.scale(scale, scale);
+
+      ctx.font = `900 ${s.size}px "PingFang SC", system-ui, -apple-system, sans-serif`;
+      ctx.lineWidth = 6;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#3a1909";
+      ctx.strokeText(s.text, 0, 0);
+      ctx.fillStyle = s.color;
+      ctx.fillText(s.text, 0, 0);
+
+      if (s.sub) {
+        ctx.font = '800 14px "PingFang SC", system-ui, -apple-system, sans-serif';
+        ctx.lineWidth = 4.5;
+        ctx.strokeText(s.sub, 0, 23);
+        ctx.fillStyle = "#ffe066";
+        ctx.fillText(s.sub, 0, 23);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  _drawDiamond(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawFourPointStar(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const rad = i % 2 === 0 ? r : r * 0.28;
+      const a = (i * Math.PI) / 4;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawPillBubble(ctx, text, bgColor, fgColor, fontSize = 18, x = 0, y = 0) {
+    ctx.save();
+    ctx.font = `800 ${fontSize}px "PingFang SC", system-ui, -apple-system, sans-serif`;
+    const w = ctx.measureText(text).width + 28;
+    const h = fontSize + 18;
+    ctx.fillStyle = bgColor;
+    ctx.strokeStyle = "#fff4d6";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = fgColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y + 1);
+    ctx.restore();
+  }
+
+  // ===========================================================================
+  // pure Photorealistic Dish, Drips, Elastic Strands, Steam & Table Pills
+  // ===========================================================================
 
   _renderDish(ctx, dishIndex, tf) {
     const ds = this.dishStates[dishIndex];
@@ -1124,13 +2040,11 @@ export class FeastEngine {
     ctx.globalAlpha = tf.alpha;
     ctx.translate(tf.cx, tf.cy);
 
-    // Keep directional lighting shadow offsets aligned in WORLD space (upper-left key -> lower-right cast shadow!)
     const castDx = 11 * sc;
     const castDy = 16 * sc;
     const aoDx = 3.2 * sc;
     const aoDy = 4.8 * sc;
 
-    // 1. Persistent table oil/grease sheen underneath dish
     if (ds.cfg.tableOilStrength > 0.01) {
       ctx.save();
       ctx.rotate(tf.rotRad);
@@ -1138,7 +2052,6 @@ export class FeastEngine {
       ctx.restore();
     }
 
-    // 2. Bamboo stick cast shadow on walnut wood (for skewers & tanghulu)
     if (ds.underShadowCanvas) {
       ctx.save();
       ctx.rotate(tf.rotRad);
@@ -1146,7 +2059,6 @@ export class FeastEngine {
       ctx.restore();
     }
 
-    // 3. Dynamic Wide Soft Cast Shadow (toward bottom-right matching studio key light!)
     if (!isClearedNonFoil) {
       ctx.save();
       ctx.translate(castDx, castDy);
@@ -1156,7 +2068,6 @@ export class FeastEngine {
       ctx.restore();
     }
 
-    // 4. Physical under-structure (charred bamboo sticks for skewers / clean stick for tanghulu)
     if (ds.underCanvas) {
       ctx.save();
       ctx.rotate(tf.rotRad);
@@ -1164,7 +2075,6 @@ export class FeastEngine {
       ctx.restore();
     }
 
-    // 5. Dynamic Tight AO Contact Shadow (sits cleanly BETWEEN sticks & meat so meat casts real shadow on sticks!)
     if (!isClearedNonFoil) {
       ctx.save();
       ctx.translate(aoDx, aoDy);
@@ -1174,22 +2084,18 @@ export class FeastEngine {
       ctx.restore();
     }
 
-    // 6. Main live 3D bitten dish canvas (or gleaming empty foil bowl!)
     ctx.save();
     ctx.rotate(tf.rotRad);
     if (!isClearedNonFoil) {
       ctx.drawImage(ds.dishCanvas, -half, -half, tf.drawSize, tf.drawSize);
     }
 
-    // 7. Tanghulu radiating white-gold sugar-glass hairline cracks on intact berries
     if (ds.cracksCanvas && !ds.cleared) {
       ctx.drawImage(ds.cracksCanvas, -half, -half, tf.drawSize, tf.drawSize);
     }
 
-    // 8. Settled real-cropped crumbs / faceted amber sugar-glass shards
     ctx.drawImage(ds.crumbCanvas, -half, -half, tf.drawSize, tf.drawSize);
 
-    // 9. Live 60fps continuous 3D viscous drips & auto-bridged silky cheese pull strands!
     if (!ds.cleared && (ds.drips.length > 0 || ds.strands.length > 0)) {
       const workScale = tf.drawSize / WORK_SIZE;
       ctx.save();
@@ -1204,7 +2110,6 @@ export class FeastEngine {
     ctx.restore();
   }
 
-  // Continuous smooth 3D meniscus tapered viscous drips (ZERO beaded circles!)
   _renderDishDrips(ctx, ds) {
     const cfg = ds.cfg;
     for (let i = 0; i < ds.drips.length; i++) {
@@ -1223,7 +2128,6 @@ export class FeastEngine {
         const cx = dr.x + dr.nx * dr.len * u + perpX * wig;
         const cy = dr.y + dr.ny * dr.len * u + perpY * wig;
 
-        // Swollen anchor -> slender viscous neck -> plump bulbous teardrop head!
         const profile =
           1.05 * Math.exp(-(((u - 0.05) / 0.24) ** 2)) +
           0.36 * (1 - 0.28 * u) +
@@ -1238,25 +2142,18 @@ export class FeastEngine {
       const traceDrip = (ox, oy) => {
         ctx.beginPath();
         ctx.moveTo(leftPts[0][0] + ox, leftPts[0][1] + oy);
-        for (let k = 1; k < leftPts.length; k++) {
-          ctx.lineTo(leftPts[k][0] + ox, leftPts[k][1] + oy);
-        }
-        // Smooth round teardrop cap
+        for (let k = 1; k < leftPts.length; k++) ctx.lineTo(leftPts[k][0] + ox, leftPts[k][1] + oy);
         const tipX = dr.x + dr.nx * dr.len + ox;
         const tipY = dr.y + dr.ny * dr.len + oy;
         ctx.quadraticCurveTo(tipX + dr.nx * dr.width * 0.45, tipY + dr.ny * dr.width * 0.45, rightPts[steps][0] + ox, rightPts[steps][1] + oy);
-        for (let k = steps - 1; k >= 0; k--) {
-          ctx.lineTo(rightPts[k][0] + ox, rightPts[k][1] + oy);
-        }
+        for (let k = steps - 1; k >= 0; k--) ctx.lineTo(rightPts[k][0] + ox, rightPts[k][1] + oy);
         ctx.closePath();
       };
 
-      // Directional drop shadow onto wood/food
       traceDrip(2.4, 3.2);
       ctx.fillStyle = "rgba(22, 10, 4, 0.34)";
       ctx.fill();
 
-      // Rich glossy translucent liquid gradient body
       const grad = ctx.createLinearGradient(dr.x, dr.y, dr.x + dr.nx * dr.len, dr.y + dr.ny * dr.len);
       grad.addColorStop(0, cfg.dripDeep || "rgba(198, 96, 16, 0.9)");
       grad.addColorStop(0.55, cfg.dripBody || "rgba(255, 180, 38, 0.92)");
@@ -1265,7 +2162,6 @@ export class FeastEngine {
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Razor-thin continuous wet specular highlight ridge!
       ctx.beginPath();
       for (let k = 1; k < specPts.length; k++) {
         if (k === 1) ctx.moveTo(specPts[k][0], specPts[k][1]);
@@ -1276,7 +2172,6 @@ export class FeastEngine {
       ctx.lineCap = "round";
       ctx.stroke();
 
-      // Pinpoint glossy light bead on the teardrop bulb
       const tipX = dr.x + dr.nx * (dr.len * 0.90) - dr.width * 0.16;
       const tipY = dr.y + dr.ny * (dr.len * 0.90) - dr.width * 0.16;
       ctx.fillStyle = cfg.dripSpec || "rgba(255, 252, 232, 0.95)";
@@ -1286,7 +2181,6 @@ export class FeastEngine {
     }
   }
 
-  // Silky translucent stretched cheese pull strands bridging bite concavities (拉丝!)
   _renderDishStrands(ctx, ds) {
     const cfg = ds.cfg;
     for (let i = 0; i < ds.strands.length; i++) {
@@ -1323,7 +2217,6 @@ export class FeastEngine {
     }
   }
 
-  // Live finger-drag stretchy cheese / glossy garlic-oil vermicelli strands!
   _renderActiveDragStrands(ctx) {
     const d = this._drag;
     const dish = DISHES[d.dishIndex];
@@ -1345,7 +2238,6 @@ export class FeastEngine {
       const sag = pullDist * s.sagFactor * (1 - tension * 0.42) + vib;
       const cx = (x1 + x2) * 0.5;
       const cy = (y1 + y2) * 0.5 + sag;
-      // Thins realistically as tension stretches!
       const wEnd = s.thickness * (1.15 - tension * 0.35);
 
       this._drawElasticStrandRibbon(
@@ -1367,7 +2259,6 @@ export class FeastEngine {
     ctx.restore();
   }
 
-  // Draws one continuous flared-anchor -> gossamer-waist 3D elastic filament ribbon (ZERO stepping!)
   _drawElasticStrandRibbon(ctx, x1, y1, cx, cy, x2, y2, wEnd, bodyCol, deepCol, specCol, shOx, shOy) {
     const steps = 14;
     const leftPts = [];
@@ -1379,14 +2270,12 @@ export class FeastEngine {
       const omt = 1 - t;
       const px = omt * omt * x1 + 2 * omt * t * cx + t * t * x2;
       const py = omt * omt * y1 + 2 * omt * t * cy + t * t * y2;
-      // Tangent vector of quadratic Bézier
       const tx = 2 * omt * (cx - x1) + 2 * t * (x2 - cx);
       const ty = 2 * omt * (cy - y1) + 2 * t * (y2 - cy);
       const tl = Math.hypot(tx, ty) || 1;
       const nx = -ty / tl;
       const ny = tx / tl;
 
-      // Classic mozzarella pull profile: flared webbed anchors, silky pinched waist!
       const pinch = 0.16 + 0.84 * Math.pow(Math.abs(2 * t - 1), 1.65);
       const r = Math.max(0.55, wEnd * pinch);
 
@@ -1403,12 +2292,10 @@ export class FeastEngine {
       ctx.closePath();
     };
 
-    // Soft cast shadow onto wood/food underneath
     traceRibbon(shOx, shOy);
     ctx.fillStyle = "rgba(20, 9, 4, 0.24)";
     ctx.fill();
 
-    // Translucent golden amber body gradient
     const grad = ctx.createLinearGradient(x1, y1, x2, y2);
     grad.addColorStop(0, deepCol || "rgba(218, 122, 20, 0.85)");
     grad.addColorStop(0.5, bodyCol || "rgba(255, 200, 56, 0.88)");
@@ -1417,7 +2304,6 @@ export class FeastEngine {
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Razor-thin silky wet specular highlight filament!
     ctx.beginPath();
     for (let k = 0; k <= steps; k++) {
       if (k === 0) ctx.moveTo(specPts[k][0], specPts[k][1]);
@@ -1429,7 +2315,6 @@ export class FeastEngine {
     ctx.stroke();
   }
 
-  // Delicate low-frequency curling warm rising steam (strictly alpha <= 0.19, ZERO steam on cold tanghulu!)
   _renderSteam(ctx) {
     ctx.save();
     ctx.globalCompositeOperation = "screen";
@@ -1438,7 +2323,6 @@ export class FeastEngine {
     const heatBoost = 1 + (this.heat / 100) * 0.22;
 
     if (this.zoomT > 0.35 && this.activeDishIndex >= 0) {
-      // Close-Up Mode: anchor rising warm wisps directly to freshly bitten hot cross-sections!
       const ds = this.dishStates[this.activeDishIndex];
       const dish = DISHES[this.activeDishIndex];
       if (ds && !ds.cleared && !dish.isCold && ds.cfg.steamStrength > 0.01) {
@@ -1472,7 +2356,6 @@ export class FeastEngine {
     }
 
     if (this.zoomT < 0.65) {
-      // Table Overview Mode: gentle warm steam above the 4 hot, non-cleared dishes (never tanghulu!)
       const tableVis = clamp(1 - this.zoomT * 1.7, 0, 1);
       for (let di = 0; di < DISHES.length; di++) {
         const dish = DISHES[di];
@@ -1521,17 +2404,14 @@ export class FeastEngine {
     grad.addColorStop(0.72, `rgba(255, 248, 236, ${(alpha * 0.62).toFixed(3)})`);
     grad.addColorStop(1, "rgba(255, 248, 236, 0)");
 
-    // Soft outer warm halo
     ctx.strokeStyle = grad;
     ctx.lineWidth = sw.width * sizeScale * (0.85 + 0.55 * sw.t);
     ctx.stroke();
 
-    // Fine silky inner tendril
     ctx.lineWidth = sw.width * sizeScale * 0.34;
     ctx.stroke();
   }
 
-  // Exact frosted-glass dish name capsules from ui_table_mockup.png (and subtle ✓ 已光盘 when cleared!)
   _renderTableDishPills(ctx, alpha) {
     if (alpha <= 0.01) return;
     ctx.save();
@@ -1555,18 +2435,15 @@ export class FeastEngine {
       const y0 = tl.pillY - pillH * 0.5;
       const r = 11;
 
-      // Grounding soft drop shadow
       ctx.save();
       ctx.fillStyle = "rgba(8, 3, 1, 0.36)";
       this._roundRect(ctx, x0, y0 + 2.5, pillW, pillH, r);
       ctx.fill();
 
-      // Translucent espresso frosted body (muted sage-tinted dark when cleared!)
       ctx.fillStyle = cleared ? "rgba(22, 26, 20, 0.58)" : "rgba(18, 10, 5, 0.64)";
       this._roundRect(ctx, x0, y0, pillW, pillH, r);
       ctx.fill();
 
-      // Top-edge delicate glass sheen
       const sheenGrad = ctx.createLinearGradient(x0, y0, x0, y0 + pillH * 0.55);
       sheenGrad.addColorStop(0, "rgba(255, 246, 232, 0.12)");
       sheenGrad.addColorStop(1, "rgba(255, 246, 232, 0)");
@@ -1574,13 +2451,11 @@ export class FeastEngine {
       this._roundRect(ctx, x0, y0, pillW, pillH, r);
       ctx.fill();
 
-      // Delicate hairline rim border
       ctx.strokeStyle = cleared ? "rgba(186, 218, 178, 0.30)" : "rgba(255, 234, 202, 0.30)";
       ctx.lineWidth = 0.85;
       this._roundRect(ctx, x0 + 0.4, y0 + 0.4, pillW - 0.8, pillH - 0.8, r);
       ctx.stroke();
 
-      // Tiny golden partial-eaten underline when player already took bites and switched dishes!
       if (started && ds) {
         const prog = clamp(1 - ds.remainingRatio, 0.08, 0.95);
         const barW = (pillW - 18) * prog;
@@ -1593,7 +2468,6 @@ export class FeastEngine {
         ctx.fillStyle = "rgba(210, 232, 204, 0.84)";
         ctx.fillText(label, tl.cx, tl.pillY + 0.5);
       } else {
-        // Warm amber indicator dot
         ctx.fillStyle = started ? "rgba(255, 214, 102, 0.98)" : "rgba(255, 194, 92, 0.92)";
         ctx.beginPath();
         ctx.arc(x0 + 9.5, tl.pillY, 2.2, 0, Math.PI * 2);
@@ -1632,7 +2506,6 @@ export class FeastEngine {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // Crisp bright candy glint edge
         ctx.strokeStyle = "rgba(255, 255, 250, 0.96)";
         ctx.beginPath();
         ctx.moveTo(p.poly[0][0], p.poly[0][1]);
@@ -1648,9 +2521,9 @@ export class FeastEngine {
         ctx.arc(-p.size * 0.3, -p.size * 0.3, p.size * 0.34, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.kind === "bubble") {
-        ctx.strokeStyle = "rgba(205, 248, 255, 0.85)";
+        ctx.strokeStyle = "rgba(205, 248, 255, 0.88)";
         ctx.fillStyle = "rgba(155, 236, 255, 0.22)";
-        ctx.lineWidth = 1.1;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(0, 0, p.size, 0, Math.PI * 2);
         ctx.fill();
@@ -1677,65 +2550,46 @@ export class FeastEngine {
   }
 
   _renderAtmosphericOverlays(ctx) {
-    // 1. Subtle glacial rim glow during FEVER (keeps 100% center food crystal clear!)
+    // 1. jq warm spicy/greasy vignette when heat > 55%
+    if (this.heat > 55 && this.feverTimeLeft <= 0) {
+      const intensity = clamp((this.heat - 55) / 45, 0, 1);
+      const pulse = 0.75 + 0.25 * Math.sin(this.time * 7);
+      const vg = ctx.createRadialGradient(LOGICAL_W / 2, LOGICAL_H / 2, 160, LOGICAL_W / 2, LOGICAL_H / 2, 540);
+      vg.addColorStop(0, "rgba(255, 80, 30, 0)");
+      vg.addColorStop(1, `rgba(235, 58, 20, ${(0.38 * intensity * pulse).toFixed(3)})`);
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+    }
+
+    // 2. jq cute spicy fire puff flash
+    if (this.spicyFlash > 0) {
+      ctx.save();
+      ctx.globalAlpha = clamp(this.spicyFlash * 1.2, 0, 0.72);
+      const fg = ctx.createRadialGradient(238, LOGICAL_H - 120, 20, 238, LOGICAL_H - 120, 220);
+      fg.addColorStop(0, "rgba(255, 220, 90, 0.9)");
+      fg.addColorStop(0.5, "rgba(255, 90, 20, 0.5)");
+      fg.addColorStop(1, "rgba(255, 50, 10, 0)");
+      ctx.fillStyle = fg;
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+      ctx.restore();
+    }
+
+    // 3. jq icy sparkling FEVER wave wash + pulsing icy cyan frame!
     if (this.feverTimeLeft > 0 || this.feverFlash > 0) {
-      const pulse = 0.55 + 0.45 * Math.sin(this.time * 5.2);
-      const edgeA = Math.min(0.32, (this.feverTimeLeft > 0 ? 0.14 + 0.06 * pulse : 0) + this.feverFlash * 0.24);
-      const grad = ctx.createRadialGradient(
-        LOGICAL_W * 0.5,
-        LOGICAL_H * 0.48,
-        LOGICAL_W * 0.36,
-        LOGICAL_W * 0.5,
-        LOGICAL_H * 0.5,
-        LOGICAL_H * 0.62
-      );
-      grad.addColorStop(0, "rgba(120, 236, 255, 0)");
-      grad.addColorStop(0.75, `rgba(110, 226, 250, ${(edgeA * 0.35).toFixed(3)})`);
-      grad.addColorStop(1, `rgba(148, 242, 255, ${edgeA.toFixed(3)})`);
-      ctx.fillStyle = grad;
+      const a = Math.max(this.feverFlash * 0.68, this.feverTimeLeft > 0 ? 0.36 : 0);
+      const ig = ctx.createRadialGradient(LOGICAL_W / 2, LOGICAL_H / 2, 175, LOGICAL_W / 2, LOGICAL_H / 2, 540);
+      ig.addColorStop(0, "rgba(120, 240, 255, 0)");
+      ig.addColorStop(1, `rgba(56, 217, 245, ${a.toFixed(3)})`);
+      ctx.fillStyle = ig;
       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-    }
 
-    // 2. Subtle warm ember edge pulse when oil/spice hits peak
-    if (this.spicyFlash > 0 || (this.heat >= 75 && this.feverTimeLeft <= 0)) {
-      const hotFactor = this.heat >= 75 ? ((this.heat - 75) / 25) * 0.14 : 0;
-      const edgeA = Math.min(0.30, hotFactor + this.spicyFlash * 0.22);
-      if (edgeA > 0.01) {
-        const grad = ctx.createRadialGradient(
-          LOGICAL_W * 0.5,
-          LOGICAL_H * 0.48,
-          LOGICAL_W * 0.38,
-          LOGICAL_W * 0.5,
-          LOGICAL_H * 0.5,
-          LOGICAL_H * 0.62
-        );
-        grad.addColorStop(0, "rgba(255, 92, 32, 0)");
-        grad.addColorStop(1, `rgba(255, 76, 24, ${edgeA.toFixed(3)})`);
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+      if (this.feverTimeLeft > 0) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(170, 248, 255, ${(0.52 + 0.32 * Math.sin(this.time * 11)).toFixed(3)})`;
+        ctx.lineWidth = 9;
+        ctx.strokeRect(4.5, 4.5, LOGICAL_W - 9, LOGICAL_H - 9);
+        ctx.restore();
       }
-    }
-
-    // 3. Celebratory warm golden sheen on full-table clean plate victory
-    if (this.victoryGlow > 0.01) {
-      const grad = ctx.createRadialGradient(
-        LOGICAL_W * 0.5,
-        LOGICAL_H * 0.45,
-        20,
-        LOGICAL_W * 0.5,
-        LOGICAL_H * 0.45,
-        LOGICAL_W * 0.8
-      );
-      grad.addColorStop(0, `rgba(255, 228, 152, ${(this.victoryGlow * 0.18).toFixed(3)})`);
-      grad.addColorStop(1, "rgba(255, 228, 152, 0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-    }
-
-    // 4. Gentle warm dim veil on zero-waste timeout pack-up
-    if (this.packUpDim > 0.01) {
-      ctx.fillStyle = `rgba(18, 9, 4, ${(this.packUpDim * 0.32).toFixed(3)})`;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
     }
   }
 

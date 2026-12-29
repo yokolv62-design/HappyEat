@@ -428,20 +428,20 @@ button {
     0 0 calc(2.5 * var(--u)) rgba(20, 8, 2, 0.36);
 }
 
-/* === 4. Slim Icy FEVER Badge (Top-right under status bar, zero overlap with title or food) === */
+/* === 4. Slim Icy FEVER Badge (Top-center under status bar, clears Back pill & Clean-Plate Tower) === */
 .fever-banner {
   position: absolute;
-  top: 16.2%;
-  right: 16.67%;
+  top: 16.1%;
+  left: 43.33%;
   display: inline-flex;
   align-items: center;
   gap: calc(4.5 * var(--u));
   block-size: calc(27 * var(--u));
-  padding: 0 calc(9.5 * var(--u));
+  padding: 0 calc(10 * var(--u));
   border-radius: 999px;
   background:
     linear-gradient(180deg, rgba(220, 252, 255, 0.16) 0%, rgba(220, 252, 255, 0) 48%),
-    rgba(8, 56, 78, 0.76);
+    rgba(8, 56, 78, 0.78);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(168, 240, 255, 0.62);
@@ -454,14 +454,14 @@ button {
   pointer-events: none;
   z-index: 11;
   opacity: 0;
-  transform: translate3d(0, calc(-8 * var(--u)), 0) scale(0.94);
+  transform: translate3d(-50%, calc(-8 * var(--u)), 0) scale(0.94);
   transition: opacity 0.24s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: opacity, transform;
 }
 
 .fever-banner.is-visible {
   opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: translate3d(-50%, 0, 0) scale(1);
 }
 
 .fever-dot {
@@ -491,10 +491,10 @@ button {
   will-change: opacity, transform;
 }
 
-/* 5a. Table View whisper-quiet cue (Mockup: x=234 = 43.33%, y=162 = 16.875%) */
+/* 5a. Table View whisper-quiet cue (positioned left-of-center to clear upper-right Clean-Plate Tower) */
 .caption-table {
-  top: 16.25%;
-  left: 43.33%;
+  top: 16.3%;
+  left: 34%;
   transform: translate3d(-50%, calc(-4 * var(--u)), 0);
   font-size: calc(11.8 * var(--u));
   font-weight: 400;
