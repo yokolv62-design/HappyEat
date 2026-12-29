@@ -125,10 +125,8 @@ const SAUCE_SVGS = {
   </svg>`,
 };
 
-// Compact 3-button toolbar
+// Compact sound toggle toolbar
 const soundBtnEl = $("#btn-sound");
-const safeZoneBtnEl = $("#btn-safezone");
-const resetBtnEl = $("#btn-reset");
 
 // Native dialogs
 const timeoutDialog = $("#timeout-dialog");
@@ -1082,7 +1080,7 @@ resultDialog.addEventListener("close", () => {
   startSession();
 });
 
-// === Compact 3-Key Preview Toolbar ===
+// === Compact Sound Toggle Toolbar ===
 soundBtnEl.addEventListener("click", () => {
   const nextMuted = !audio.muted;
   audio.setMuted(nextMuted);
@@ -1092,16 +1090,6 @@ soundBtnEl.addEventListener("click", () => {
     audio.unlock();
     audio.playSoftClick();
   }
-});
-
-safeZoneBtnEl.addEventListener("click", () => {
-  engine.showSafeZones = !engine.showSafeZones;
-  safeZoneBtnEl.classList.toggle("active", engine.showSafeZones);
-  safeZoneBtnEl.setAttribute("aria-pressed", String(engine.showSafeZones));
-});
-
-resetBtnEl.addEventListener("click", () => {
-  startSession();
 });
 
 // === Main 60fps Loop + Power-Saving Visibility Pause ===
