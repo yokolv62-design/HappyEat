@@ -18,6 +18,7 @@ import {
   isPointOnRemainingFood,
   stampOilDroplet,
   pruneSauceLayer,
+  maskWorkCanvasToFood,
   sampleEdibleFoodPoints,
 } from "./biteRenderer.js";
 
@@ -31,13 +32,12 @@ const DRAG_RELEASE_TEAR = 24;
 
 // Curved golden arc timing gauge geometry (placed cleanly on the LEFT side x=30..75,
 // keeping the close-up hero food unobstructed and leaving room for the right 15% safe zone!)
-const ARC_CX = 230;
+const ARC_CX = 248;
 const ARC_CY = 444;
-const GOLD_ARC_R = 200; // Left-side arc centered at Math.PI: x spans 30..74.5, y spans 318..570
+const GOLD_ARC_R = 196;
 const GOLD_ARC_MID = (GAME_CONFIG.goldArcMinAngle + GAME_CONFIG.goldArcMaxAngle) * 0.5;
 
-// Upper-right Clean-Plate & Bamboo Skewer Tower (below top HUD y=144, above skewers, left of x=459!)
-const TOWER_X = 388;
+const TOWER_X = 434;
 const TOWER_Y = 186;
 
 function clamp(v, lo, hi) {
@@ -60,14 +60,18 @@ function easeOutBack(t) {
 }
 
 export class FeastEngine {
-  constructor(canvas) {
+  constructor(canvas, opts = {}) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d", { alpha: true });
+    this.ctx = canvas ? canvas.getContext("2d") : null;
     this.logicalW = LOGICAL_W;
     this.logicalH = LOGICAL_H;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = LOGICAL_W * this.dpr;
-    this.canvas.height = LOGICAL_H * this.dpr;
+    this.fontFamily = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+    this.stageTransform = { scale: 1, ox: 0, oy: 0 };
+    if (canvas && opts.manageCanvasSize !== false) {
+      this.canvas.width = LOGICAL_W * this.dpr;
+      this.canvas.height = LOGICAL_H * this.dpr;
+    }
 
     this.images = {};
     this._imagePromises = new Map();
@@ -76,6 +80,7 @@ export class FeastEngine {
     this._bakeQueue = [];
     this._bakeScheduled = false;
     this.bgBlurCanvas = null;
+    this._overlayCache = null;
     this.tableReady = false;
     this.assetsReady = false;
 
@@ -174,7 +179,6 @@ export class FeastEngine {
     }
     const p = new Promise((resolve) => {
       const img = new Image();
-      img.decoding = "async";
       img.onload = () => {
         this.images[key] = img;
         this._imageLoadedAt[key] = performance.now();
@@ -251,8 +255,9 @@ export class FeastEngine {
       })
     );
 
-    // After active table inner cuts finish, warm remaining orderable dishes in background (image cache only)
+    // After active table inner cuts finish, warm remaining orderable dishes only when requested
     Promise.all(innerTasks).then(() => {
+      if (!this._preloadOrderableDishes) return;
       for (const d of ALL_DISHES) {
         if (activeIds.has(d.id)) continue;
         this._loadImage(`dish_${d.id}`, d.asset);
@@ -261,14 +266,91 @@ export class FeastEngine {
     });
   }
 
+  preloadDetailDishes() {
+    this._preloadOrderableDishes = true;
+    for (const d of ALL_DISHES) {
+      if (!this.images[`dish_${d.id}`]) this._loadImage(`dish_${d.id}`, d.asset);
+      if (!this.images[`inner_${d.id}`]) this._loadImage(`inner_${d.id}`, d.innerAsset);
+    }
+  }
+
+  setFontFamily(font) {
+    if (font) this.fontFamily = font;
+  }
+
+  setStageTransform(scale, ox, oy) {
+    this.stageTransform = { scale, ox, oy };
+  }
+
+  _ensureOverlayCache() {
+    if (this._overlayCache) return this._overlayCache;
+    const W = 270;
+    const H = 480;
+    const make = (drawFn) => {
+      const c = document.createElement("canvas");
+      c.width = W;
+      c.height = H;
+      const g = c.getContext("2d");
+      drawFn(g, W, H);
+      return c;
+    };
+    const keyGlow = make((g, w, h) => {
+      const gr = g.createRadialGradient(w * 0.24, h * 0.32, 10, w * 0.24, h * 0.32, w * 0.92);
+      gr.addColorStop(0, "rgba(255, 200, 118, 0.14)");
+      gr.addColorStop(0.6, "rgba(255, 170, 84, 0.045)");
+      gr.addColorStop(1, "rgba(255, 170, 84, 0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+    const vignette = make((g, w, h) => {
+      const gr = g.createRadialGradient(w * 0.5, h * 0.5, w * 0.34, w * 0.5, h * 0.5, h * 0.68);
+      gr.addColorStop(0, "rgba(14, 6, 2, 0)");
+      gr.addColorStop(0.65, "rgba(14, 6, 2, 0.16)");
+      gr.addColorStop(1, "rgba(12, 5, 2, 0.54)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+    const botScrim = make((g, w, h) => {
+      const gr = g.createLinearGradient(0, h * 0.72, 0, h);
+      gr.addColorStop(0, "rgba(14, 6, 2, 0)");
+      gr.addColorStop(1, "rgba(12, 5, 2, 0.48)");
+      g.fillStyle = gr;
+      g.fillRect(0, h * 0.72, w, h * 0.28);
+    });
+    const spicyVig = make((g, w, h) => {
+      const gr = g.createRadialGradient(w * 0.5, h * 0.5, w * 0.3, w * 0.5, h * 0.5, h * 0.56);
+      gr.addColorStop(0, "rgba(255, 80, 30, 0)");
+      gr.addColorStop(1, "rgba(235, 58, 20, 0.42)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+    const spicyFlash = make((g, w, h) => {
+      const gr = g.createRadialGradient(w * 0.44, h * 0.87, 10, w * 0.44, h * 0.87, w * 0.42);
+      gr.addColorStop(0, "rgba(255, 220, 90, 0.9)");
+      gr.addColorStop(0.5, "rgba(255, 90, 20, 0.5)");
+      gr.addColorStop(1, "rgba(255, 50, 10, 0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+    const feverVig = make((g, w, h) => {
+      const gr = g.createRadialGradient(w * 0.5, h * 0.5, w * 0.32, w * 0.5, h * 0.5, h * 0.56);
+      gr.addColorStop(0, "rgba(120, 240, 255, 0)");
+      gr.addColorStop(1, "rgba(56, 217, 245, 0.55)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    });
+    this._overlayCache = { keyGlow, vignette, botScrim, spicyVig, spicyFlash, feverVig };
+    return this._overlayCache;
+  }
+
   async loadInitialAssets(dishes = this.dishes) {
     this._loadingStarted = true;
     this.tableReady = false;
     const activeDishes = Array.isArray(dishes) && dishes.length > 0 ? dishes : [...this.dishes];
 
     const criticalEntries = [
-      ["bg_table", "assets/bg_table.webp"],
-      ["prop_cola", "assets/prop_cola.webp"],
+      ["bg_table", "assets/bg_table.jpg"],
+      ["prop_cola", "assets/prop_cola.png"],
       ...activeDishes.map((d) => [`dish_${d.id}`, d.asset]),
     ];
 
@@ -477,8 +559,15 @@ export class FeastEngine {
   // ===========================================================================
 
   getLogicalPoint(clientX, clientY) {
+    if (!this.canvas) return { x: LOGICAL_W * 0.5, y: LOGICAL_H * 0.5 };
     const rect = this.canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return { x: LOGICAL_W * 0.5, y: LOGICAL_H * 0.5 };
+    const px = ((clientX - rect.left) / rect.width) * this.canvas.width;
+    const py = ((clientY - rect.top) / rect.height) * this.canvas.height;
+    const st = this.stageTransform;
+    if (st && st.scale > 0) {
+      return { x: (px - st.ox) / st.scale, y: (py - st.oy) / st.scale };
+    }
     return {
       x: ((clientX - rect.left) / rect.width) * LOGICAL_W,
       y: ((clientY - rect.top) / rect.height) * LOGICAL_H,
@@ -555,9 +644,8 @@ export class FeastEngine {
     };
   }
 
-  hitTestTableDish(clientX, clientY) {
+  hitTestTableDishLogical(lx, ly) {
     if (this.cameraMode !== "table" || this.zoomT > 0.35) return null;
-    const pt = this.getLogicalPoint(clientX, clientY);
 
     let bestIdx = -1;
     let bestNormD = Infinity;
@@ -566,8 +654,8 @@ export class FeastEngine {
       const dish = this.dishes[i];
       const tl = dish.tableLayout;
       const dishCenterY = tl.cy + 10;
-      const dx = (pt.x - tl.cx) / (tl.hitRx + 8);
-      const dy = (pt.y - dishCenterY) / (tl.hitRy + 16);
+      const dx = (lx - tl.cx) / (tl.hitRx + 8);
+      const dy = (ly - dishCenterY) / (tl.hitRy + 16);
       const normD = Math.hypot(dx, dy);
       if (normD <= 1.05 && normD < bestNormD) {
         bestNormD = normD;
@@ -582,6 +670,11 @@ export class FeastEngine {
       dish: this.dishes[bestIdx],
       cleared: Boolean(ds?.cleared),
     };
+  }
+
+  hitTestTableDish(clientX, clientY) {
+    const pt = this.getLogicalPoint(clientX, clientY);
+    return this.hitTestTableDishLogical(pt.x, pt.y);
   }
 
   enterCloseup(dishIndex, { allowCleared = false } = {}) {
@@ -1219,13 +1312,13 @@ export class FeastEngine {
     } else if (pour.type === "suansun") {
       if (item.kind === "oilPool") {
         // Glossy translucent red chili-oil pool + crushed chili flakes + toasted sesame!
-        const grad = ctx.createRadialGradient(item.x, item.y, 1, item.x, item.y, item.r);
-        grad.addColorStop(0, "rgba(218, 46, 16, 0.44)");
-        grad.addColorStop(0.6, "rgba(236, 92, 24, 0.22)");
-        grad.addColorStop(1, "rgba(236, 92, 24, 0)");
-        ctx.fillStyle = grad;
+        ctx.fillStyle = "rgba(236, 92, 24, 0.22)";
         ctx.beginPath();
         ctx.ellipse(item.x, item.y, item.r, item.r * 0.76, item.rot, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(218, 46, 16, 0.36)";
+        ctx.beginPath();
+        ctx.ellipse(item.x, item.y, item.r * 0.62, item.r * 0.46, item.rot, 0, Math.PI * 2);
         ctx.fill();
 
         // Crushed red chili flake + white sesame
@@ -1332,20 +1425,14 @@ export class FeastEngine {
         }
       }
 
-      // Pass 3: Silky continuous creamy sauce body (seamless gradient!)
-      const bodyGrad = ctx.createLinearGradient(pStart.x, pStart.y - 24, pEnd.x, pEnd.y + 24);
-      if (isWasabi) {
-        bodyGrad.addColorStop(0, "#adf258");
-        bodyGrad.addColorStop(0.5, "#8dd938");
-        bodyGrad.addColorStop(1, "#78c626");
-      } else {
-        bodyGrad.addColorStop(0, "#dda158");
-        bodyGrad.addColorStop(0.5, "#c4843d");
-        bodyGrad.addColorStop(1, "#ad6d2a");
-      }
-      ctx.strokeStyle = bodyGrad;
+      // Pass 3: Silky continuous creamy sauce body (two-tone layered strokes, zero per-frame gradient)
+      ctx.strokeStyle = isWasabi ? "#84d130" : "#b97932";
       ctx.lineWidth = w;
       traceSpline(0, 0);
+      ctx.stroke();
+      ctx.strokeStyle = isWasabi ? "#a4ec50" : "#d89c52";
+      ctx.lineWidth = w * 0.68;
+      traceSpline(-0.4, -w * 0.08);
       ctx.stroke();
 
       if (!isWasabi) {
@@ -1408,16 +1495,15 @@ export class FeastEngine {
       ctx.roundRect(-hw + 0.8, -hh + 1.4, item.len, item.wid, hh);
       ctx.fill();
 
-      const rg = ctx.createLinearGradient(0, -hh, 0, hh);
-      rg.addColorStop(0, "#f5f8eb");
-      rg.addColorStop(1, "#d5e4b8");
-      ctx.fillStyle = rg;
+      ctx.fillStyle = "#e6f0d2";
       ctx.strokeStyle = "#6e824c";
       ctx.lineWidth = 0.7;
       ctx.beginPath();
       ctx.roundRect(-hw, -hh, item.len, item.wid, hh);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = "rgba(255, 255, 245, 0.42)";
+      ctx.fillRect(-hw + 1, -hh + 0.5, item.len - 2, item.wid * 0.36);
 
       // Signature reddish-brown houttuynia node band!
       ctx.fillStyle = "#9e533e";
@@ -2211,14 +2297,7 @@ export class FeastEngine {
           // Re-render silky seamless ribbon into liveCanvas clipped cleanly to food silhouette!
           pour.liveCtx.clearRect(0, 0, WORK_SIZE, WORK_SIZE);
           this._renderSmoothRibbonLayer(pour.liveCtx, pour, pour.t);
-          const maskCanvas =
-            ds.cfg.mode === "foil_bowl" || ds.cfg.mode === "bowl_broth" ? ds.edibleMaskCanvas : ds.dishCanvas;
-          if (maskCanvas) {
-            pour.liveCtx.save();
-            pour.liveCtx.globalCompositeOperation = "destination-in";
-            pour.liveCtx.drawImage(maskCanvas, 0, 0, WORK_SIZE, WORK_SIZE);
-            pour.liveCtx.restore();
-          }
+          maskWorkCanvasToFood(pour.liveCtx, ds);
         }
       }
 
@@ -2265,22 +2344,31 @@ export class FeastEngine {
   // 60fps Render Pipeline
   // ===========================================================================
 
-  render() {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.scale(this.dpr, this.dpr);
+  renderStage(ctx, cw, ch, stageTransform, opts = {}) {
+    const st = stageTransform || this.stageTransform || { scale: 1, ox: 0, oy: 0 };
+    this.stageTransform = st;
+    const showGoldenArc = opts.showGoldenArc !== false;
+    const showTower = opts.showTower !== false;
+    const showPills = opts.showPills !== false;
 
+    // 1. Full-bleed 100% viewport background (ZERO black bars, ZERO picture-in-picture!)
+    this._renderFullBleedBackground(ctx, cw, ch);
+
+    ctx.save();
+    let sx = st.ox;
+    let sy = st.oy;
     if (this.shakeTime > 0 && this.shakeMag > 0) {
       const ratio = this.shakeTime / (this.shakeDur || 0.1);
-      const amp = this.shakeMag * ratio * ratio;
-      ctx.translate((Math.random() - 0.5) * 2 * amp, (Math.random() - 0.5) * 2 * amp);
+      const amp = this.shakeMag * ratio * ratio * st.scale;
+      sx += (Math.random() - 0.5) * 2 * amp;
+      sy += (Math.random() - 0.5) * 2 * amp;
     }
+    ctx.setTransform(st.scale, 0, 0, st.scale, sx, sy);
 
-    // 1. Blended Izakaya Curtain + Rustic Sunlit Walnut Table Backdrop
-    this._renderBackground(ctx);
-
-    // 2. Clean-Plate & Bamboo Skewer Tower (upper-right, jq migration!)
-    this._drawCleanPlateTower(ctx);
+    // 2. Clean-Plate & Bamboo Skewer Tower
+    if (showTower) {
+      this._drawCleanPlateTower(ctx);
+    }
 
     // 3. Render dishes (non-selected first, selected dish on top)
     if (!this.victoryReveal && !this.packedUpReveal) {
@@ -2295,7 +2383,6 @@ export class FeastEngine {
         this._renderDish(ctx, this.activeDishIndex, this._getDishTransform(this.activeDishIndex));
       }
     } else {
-      // Still show gleaming empty plates/skewers/oil subtly behind victory/pack-up reveal
       for (let i = 0; i < this.dishes.length; i++) {
         const tf = this._getDishTransform(i);
         if (tf.alpha > 0.01) {
@@ -2311,10 +2398,12 @@ export class FeastEngine {
       const closeAlpha = clamp((this.zoomT - 0.35) / 0.45, 0, 1);
 
       if (activeDs && !activeDs.cleared) {
-        if (activeDish.mode === "slurp") {
+        if (showGoldenArc && activeDish.mode === "slurp") {
           this._drawSquidSlurpRing(ctx, closeAlpha, activeDs);
         }
-        this._drawGoldenTimingGuide(ctx, closeAlpha);
+        if (showGoldenArc) {
+          this._drawGoldenTimingGuide(ctx, closeAlpha);
+        }
       }
       if (this.isHoldingStretch) {
         this._drawCheesePullStrands(ctx);
@@ -2335,23 +2424,23 @@ export class FeastEngine {
     }
 
     // 7. Table-view frosted dish name capsules (smoothly fade out on zoom-in)
-    if (this.zoomT < 0.55 && !this.victoryReveal && !this.packedUpReveal) {
+    if (showPills && this.zoomT < 0.55 && !this.victoryReveal && !this.packedUpReveal) {
       this._renderTableDishPills(ctx, clamp(1 - this.zoomT * 2.2, 0, 1));
     }
 
-    // 8. Active finger-drag elastic cheese strands (for free drag on chicken)
+    // 8. Active finger-drag elastic cheese strands
     if (this._drag.active && this._drag.strands.length > 0 && !this.isHoldingStretch) {
       this._renderActiveDragStrands(ctx);
     }
 
-    // 9. Spotless Victory Sparkles / Zero-Waste Packed Bento Box (jq migration!)
+    // 9. Spotless Victory Sparkles / Zero-Waste Packed Bento Box
     if (this.victoryReveal) {
       this._drawSpotlessVictoryTable(ctx);
     } else if (this.packedUpReveal) {
       this._drawPackedBentoReveal(ctx);
     }
 
-    // 10. Foreground Iced Cola Hold-to-Gulp Animation (jq migration!)
+    // 10. Foreground Iced Cola Hold-to-Gulp Animation
     if (this.isHoldingCola) {
       this._drawColaPourEffect(ctx);
     }
@@ -2359,80 +2448,65 @@ export class FeastEngine {
     // 11. Flying Crumb Sprites, Glass Shards, Oil Drops, Bubbles & Ice Crystals
     this._renderParticles(ctx);
 
-    // 12. Restrained Compact SFX Popups (zero scrolling danmaku!)
+    // 12. Restrained Compact SFX Popups
     this._drawSfxPopups(ctx);
 
-    // 13. jq Atmosphere Overlays (Spicy Red Haze, Cute Spicy Puff, Icy FEVER Border Wave)
-    this._renderAtmosphericOverlays(ctx);
-
-    // 14. Optional Douyin Safe-Zone Guide
-    if (this.showSafeZones) {
-      this._renderSafeZones(ctx);
-    }
-
     ctx.restore();
+
+    // 13. Full-viewport atmospheric overlays (Spicy haze, Spicy puff, Icy FEVER wave)
+    this._renderAtmosphericOverlays(ctx, cw, ch);
   }
 
-  _renderBackground(ctx) {
+  render() {
+    if (!this.ctx || !this.canvas) return;
+    this.renderStage(this.ctx, this.canvas.width, this.canvas.height, {
+      scale: this.dpr,
+      ox: 0,
+      oy: 0,
+    });
+  }
+
+  _renderFullBleedBackground(ctx, cw, ch) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     const bg = this.images.bg_table;
     if (!bg) {
-      // Leave canvas transparent so .stage-shell CSS background (bg_table.webp + warm radial light) shows immediately
-      ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+      // Warm walnut table fallback bands while bg_table.jpg streams in (zero black screen!)
+      const y1 = Math.floor(ch * 0.14);
+      const y2 = Math.floor(ch * 0.55);
+      ctx.fillStyle = "#2b160b";
+      ctx.fillRect(0, 0, cw, y1);
+      ctx.fillStyle = "#482a17";
+      ctx.fillRect(0, y1, cw, y2 - y1);
+      ctx.fillStyle = "#351d0f";
+      ctx.fillRect(0, y2, cw, ch - y2);
       return;
     }
 
+    // Cover-fill 100% of viewport with smooth zoom interpolation (ZERO letterboxing / black bars!)
+    const coverScale = Math.max(cw / bg.width, ch / bg.height);
     const zoom = lerp(1.0, 1.18, this.zoomT);
-    const cw = bg.width / zoom;
-    const ch = bg.height / zoom;
-    const sx = (bg.width - cw) * 0.46;
-    const sy = (bg.height - ch) * 0.56;
-    ctx.drawImage(bg, sx, sy, cw, ch, 0, 0, LOGICAL_W, LOGICAL_H);
+    const drawW = bg.width * coverScale * zoom;
+    const drawH = bg.height * coverScale * zoom;
+    const dx = (cw - drawW) * 0.46;
+    const dy = (ch - drawH) * lerp(0.18, 0.46, this.zoomT);
+    ctx.drawImage(bg, dx, dy, drawW, drawH);
 
     if (this.bgBlurCanvas && this.zoomT > 0.04) {
       ctx.save();
-      ctx.globalAlpha = this.zoomT * 0.55;
-      ctx.drawImage(this.bgBlurCanvas, 0, 0, LOGICAL_W, LOGICAL_H);
+      ctx.globalAlpha = this.zoomT * 0.52;
+      ctx.drawImage(this.bgBlurCanvas, 0, 0, cw, ch);
       ctx.restore();
     }
 
-    // Warm sunlit key-light glow from upper-left
-    const keyGrad = ctx.createRadialGradient(
-      LOGICAL_W * 0.24,
-      LOGICAL_H * 0.32,
-      20,
-      LOGICAL_W * 0.24,
-      LOGICAL_H * 0.32,
-      LOGICAL_W * 0.92
-    );
-    const warmA = lerp(0.08, 0.11, this.zoomT);
-    keyGrad.addColorStop(0, `rgba(255, 200, 118, ${warmA.toFixed(3)})`);
-    keyGrad.addColorStop(0.6, `rgba(255, 170, 84, ${(warmA * 0.32).toFixed(3)})`);
-    keyGrad.addColorStop(1, "rgba(255, 170, 84, 0)");
-    ctx.fillStyle = keyGrad;
-    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-
-    // Cinema edge vignette (keeps top curtain warm & legible in Table View!)
-    const vigStr = lerp(0.28, 0.50, this.zoomT);
-    const vig = ctx.createRadialGradient(
-      LOGICAL_W * 0.5,
-      LOGICAL_H * 0.50,
-      LOGICAL_W * 0.32,
-      LOGICAL_W * 0.5,
-      LOGICAL_H * 0.5,
-      LOGICAL_H * 0.68
-    );
-    vig.addColorStop(0, "rgba(14, 6, 2, 0)");
-    vig.addColorStop(0.65, `rgba(14, 6, 2, ${(vigStr * 0.30).toFixed(3)})`);
-    vig.addColorStop(1, `rgba(12, 5, 2, ${vigStr.toFixed(3)})`);
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-
-    // Bottom margin scrim for crisp editorial caption & cola contrast
-    const botScrim = ctx.createLinearGradient(0, LOGICAL_H * 0.74, 0, LOGICAL_H);
-    botScrim.addColorStop(0, "rgba(14, 6, 2, 0)");
-    botScrim.addColorStop(1, `rgba(12, 5, 2, ${lerp(0.26, 0.48, this.zoomT).toFixed(3)})`);
-    ctx.fillStyle = botScrim;
-    ctx.fillRect(0, LOGICAL_H * 0.74, LOGICAL_W, LOGICAL_H * 0.26);
+    const ov = this._ensureOverlayCache();
+    ctx.save();
+    ctx.globalAlpha = lerp(0.62, 0.86, this.zoomT);
+    ctx.drawImage(ov.keyGlow, 0, 0, cw, ch);
+    ctx.globalAlpha = lerp(0.55, 0.92, this.zoomT);
+    ctx.drawImage(ov.vignette, 0, 0, cw, ch);
+    ctx.globalAlpha = lerp(0.54, 0.95, this.zoomT);
+    ctx.drawImage(ov.botScrim, 0, 0, cw, ch);
+    ctx.restore();
   }
 
   // ===========================================================================
@@ -2502,12 +2576,12 @@ export class FeastEngine {
     }
 
     // Crisp warm gold badge under tower
-    ctx.font = '700 13.5px "PingFang SC", system-ui, -apple-system, sans-serif';
+    ctx.font = `700 13.5px ${this.fontFamily}`;
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(18, 9, 4, 0.72)";
-    ctx.fillText(`✨ 光盘 ×${this.clearedOrder.length}`, 1, 32);
+    ctx.fillText(`★ 光盘 ×${this.clearedOrder.length}`, 1, 32);
     ctx.fillStyle = "rgba(255, 224, 102, 0.96)";
-    ctx.fillText(`✨ 光盘 ×${this.clearedOrder.length}`, 0, 31);
+    ctx.fillText(`★ 光盘 ×${this.clearedOrder.length}`, 0, 31);
 
     ctx.restore();
   }
@@ -2620,13 +2694,15 @@ export class FeastEngine {
       ctx.fill();
     });
 
-    // 2. Target sweet arc segment
+    // 2. Target sweet arc segment (layered halo glow, zero shadowBlur!)
     const segStart = Math.max(minA, this.targetAngle - halfA);
     const segEnd = Math.min(maxA, this.targetAngle + halfA);
-    ctx.save();
     if (sweet || isFever) {
-      ctx.shadowColor = isFever ? "#72efdd" : "#ffd60a";
-      ctx.shadowBlur = 16;
+      ctx.strokeStyle = isFever ? "rgba(114, 239, 221, 0.30)" : "rgba(255, 214, 10, 0.32)";
+      ctx.lineWidth = 22;
+      ctx.beginPath();
+      ctx.arc(ARC_CX, ARC_CY, R, segStart, segEnd);
+      ctx.stroke();
     }
     ctx.strokeStyle = isFever
       ? "rgba(144, 241, 239, 0.85)"
@@ -2637,7 +2713,6 @@ export class FeastEngine {
     ctx.beginPath();
     ctx.arc(ARC_CX, ARC_CY, R, segStart, segEnd);
     ctx.stroke();
-    ctx.restore();
 
     // 3. Target coincidence emblem (crisp diamond -> glowing 4-point star when aligned!)
     const tickInX = ARC_CX + Math.cos(this.targetAngle) * (R - 11);
@@ -2652,11 +2727,11 @@ export class FeastEngine {
     ctx.stroke();
 
     if (sweet) {
-      ctx.save();
-      ctx.shadowColor = isFever ? "#72efdd" : "#ffe066";
-      ctx.shadowBlur = 18;
+      ctx.fillStyle = isFever ? "rgba(114, 239, 221, 0.32)" : "rgba(255, 224, 102, 0.34)";
+      ctx.beginPath();
+      ctx.arc(targetX, targetY, 18, 0, Math.PI * 2);
+      ctx.fill();
       this._drawFourPointStar(ctx, targetX, targetY, 13.5, "#fffbe6");
-      ctx.restore();
     } else {
       this._drawDiamond(ctx, targetX, targetY, 7.2, "#ffe066");
     }
@@ -2667,7 +2742,6 @@ export class FeastEngine {
     const tailStart = Math.min(tailA, this.movingAngle);
     const tailEnd = Math.max(tailA, this.movingAngle);
     const pointerColor = isFever ? "#a8f0ff" : sweet ? "#ffffff" : "#ffe066";
-    const pointerGlow = isFever ? "#00b4d8" : sweet ? "#ffd60a" : "#ff9f1c";
 
     if (Math.abs(tailEnd - tailStart) > 0.01) {
       ctx.strokeStyle = isFever ? "rgba(168, 240, 255, 0.55)" : "rgba(255, 224, 102, 0.62)";
@@ -2677,25 +2751,29 @@ export class FeastEngine {
       ctx.stroke();
     }
 
-    ctx.save();
-    ctx.shadowColor = pointerGlow;
-    ctx.shadowBlur = sweet || isFever ? 16 : 9;
+    ctx.fillStyle = isFever
+      ? "rgba(0, 180, 216, 0.34)"
+      : sweet
+      ? "rgba(255, 214, 10, 0.40)"
+      : "rgba(255, 159, 28, 0.28)";
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, sweet ? 16 : 12, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = pointerColor;
     ctx.beginPath();
     ctx.arc(orbX, orbY, sweet ? 9.2 : 6.8, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
     // 5. Brief micro-hint beneath the lower-left arc tip until first Perfect big bite
     if (!this.hasPerfectBite) {
-      const hintX = Math.max(68, ARC_CX + Math.cos(minA) * R);
+      const hintX = Math.max(74, ARC_CX + Math.cos(minA) * R);
       const hintY = ARC_CY + Math.sin(minA) * R + 24;
-      ctx.font = '800 12.5px "PingFang SC", system-ui, -apple-system, sans-serif';
+      ctx.font = `800 12.5px ${this.fontFamily}`;
       ctx.textAlign = "center";
       ctx.fillStyle = sweet ? "#ffffff" : "#ffe066";
       ctx.strokeStyle = "#3a1909";
       ctx.lineWidth = 3.5;
-      const hint = sweet ? "✨ 就现在!" : "✨ 重合=大吃一口";
+      const hint = sweet ? "★ 就现在!" : "★ 重合=大吃一口";
       ctx.strokeText(hint, hintX, hintY);
       ctx.fillText(hint, hintX, hintY);
     }
@@ -2886,7 +2964,7 @@ export class FeastEngine {
   _drawColaPourEffect(ctx) {
     const p = clamp(this.colaDrinkProgress, 0, 1);
     const cola = this.images.prop_cola;
-    const targetX = 246;
+    const targetX = 270;
     const targetY = 468;
 
     ctx.save();
@@ -2910,14 +2988,14 @@ export class FeastEngine {
     ctx.arc(targetX, targetY, 92, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
     ctx.stroke();
 
-    this._drawPillBubble(ctx, "🧊 吨！吨！吨！", "#00b4d8", "#ffffff", 20, targetX, targetY - 106);
+    this._drawPillBubble(ctx, "吨！吨！吨！", "#00b4d8", "#ffffff", 20, targetX, targetY - 106);
     ctx.restore();
   }
 
   _drawSpotlessVictoryTable(ctx) {
     ctx.save();
     const pulse = 0.75 + Math.sin(this.time * 4) * 0.25;
-    ctx.translate(238, 468);
+    ctx.translate(270, 468);
 
     ctx.fillStyle = `rgba(255, 240, 180, ${0.14 * pulse})`;
     ctx.beginPath();
@@ -2934,14 +3012,14 @@ export class FeastEngine {
       this._drawFourPointStar(ctx, sx, sy, s, "#fff6cc");
     });
 
-    this._drawPillBubble(ctx, "✨ 全桌光盘 · 桌面反光太治愈了！", "#f59e0b", "#fffef8", 18, 0, -8);
+    this._drawPillBubble(ctx, "★ 全桌光盘 · 桌面反光太治愈了！", "#f59e0b", "#fffef8", 18, 0, -8);
     ctx.restore();
   }
 
   _drawPackedBentoReveal(ctx) {
     const t = easeOutBack(this.packAnimT);
     ctx.save();
-    ctx.translate(238, 468);
+    ctx.translate(270, 468);
     ctx.scale(t, t);
 
     ctx.fillStyle = "rgba(15, 7, 3, 0.48)";
@@ -2970,9 +3048,9 @@ export class FeastEngine {
     ctx.roundRect(-64, -10, 128, 36, 10);
     ctx.fill();
     ctx.fillStyle = "#9c281c";
-    ctx.font = '800 16px "PingFang SC", system-ui, -apple-system, sans-serif';
+    ctx.font = `800 16px ${this.fontFamily}`;
     ctx.textAlign = "center";
-    ctx.fillText("📦 粒米不浪费", 0, 14);
+    ctx.fillText("粒米不浪费", 0, 14);
 
     ctx.restore();
   }
@@ -2992,7 +3070,7 @@ export class FeastEngine {
       ctx.rotate(s.rot);
       ctx.scale(scale, scale);
 
-      ctx.font = `900 ${s.size}px "PingFang SC", system-ui, -apple-system, sans-serif`;
+      ctx.font = `900 ${s.size}px ${this.fontFamily}`;
       ctx.lineWidth = 6;
       ctx.lineJoin = "round";
       ctx.strokeStyle = "#3a1909";
@@ -3001,7 +3079,7 @@ export class FeastEngine {
       ctx.fillText(s.text, 0, 0);
 
       if (s.sub) {
-        ctx.font = '800 14px "PingFang SC", system-ui, -apple-system, sans-serif';
+        ctx.font = `800 14px ${this.fontFamily}`;
         ctx.lineWidth = 4.5;
         ctx.strokeText(s.sub, 0, 23);
         ctx.fillStyle = "#ffe066";
@@ -3043,7 +3121,7 @@ export class FeastEngine {
 
   _drawPillBubble(ctx, text, bgColor, fgColor, fontSize = 18, x = 0, y = 0) {
     ctx.save();
-    ctx.font = `800 ${fontSize}px "PingFang SC", system-ui, -apple-system, sans-serif`;
+    ctx.font = `800 ${fontSize}px ${this.fontFamily}`;
     const w = ctx.measureText(text).width + 28;
     const h = fontSize + 18;
     ctx.fillStyle = bgColor;
@@ -3083,13 +3161,13 @@ export class FeastEngine {
         ctx.translate(tf.cx, tf.cy + 6 * sc);
         const rx = half * 0.66;
         const ry = half * 0.48;
-        const g = ctx.createRadialGradient(-rx * 0.2, -ry * 0.25, rx * 0.1, 0, 0, rx);
-        g.addColorStop(0, "rgba(255, 224, 176, 0.24)");
-        g.addColorStop(0.68, "rgba(180, 118, 68, 0.14)");
-        g.addColorStop(1, "rgba(32, 16, 8, 0)");
-        ctx.fillStyle = g;
+        ctx.fillStyle = "rgba(180, 118, 68, 0.16)";
         ctx.beginPath();
         ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255, 224, 176, 0.20)";
+        ctx.beginPath();
+        ctx.ellipse(-rx * 0.12, -ry * 0.15, rx * 0.55, ry * 0.55, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = `rgba(255, 218, 164, ${(0.22 * pulse).toFixed(3)})`;
         ctx.lineWidth = 1.4;
@@ -3112,14 +3190,14 @@ export class FeastEngine {
       ctx.globalAlpha = tf.alpha * easeFade;
       ctx.translate(tf.cx, tf.cy);
 
-      // Soft warm grounding shadow on walnut table
-      const shGrad = ctx.createRadialGradient(8 * sc, 13 * sc, drawHalf * 0.1, 8 * sc, 13 * sc, drawHalf * 0.72);
-      shGrad.addColorStop(0, "rgba(20, 9, 3, 0.42)");
-      shGrad.addColorStop(0.7, "rgba(20, 9, 3, 0.18)");
-      shGrad.addColorStop(1, "rgba(20, 9, 3, 0)");
-      ctx.fillStyle = shGrad;
+      // Soft warm grounding shadow on walnut table (layered ellipses, zero per-frame gradient)
+      ctx.fillStyle = "rgba(20, 9, 3, 0.18)";
       ctx.beginPath();
       ctx.ellipse(8 * sc, 13 * sc, drawHalf * 0.72, drawHalf * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(20, 9, 3, 0.24)";
+      ctx.beginPath();
+      ctx.ellipse(8 * sc, 13 * sc, drawHalf * 0.48, drawHalf * 0.34, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.rotate(tf.rotRad);
@@ -3287,12 +3365,8 @@ export class FeastEngine {
       ctx.fillStyle = "rgba(22, 10, 4, 0.34)";
       ctx.fill();
 
-      const grad = ctx.createLinearGradient(dr.x, dr.y, dr.x + dr.nx * dr.len, dr.y + dr.ny * dr.len);
-      grad.addColorStop(0, cfg.dripDeep || "rgba(198, 96, 16, 0.9)");
-      grad.addColorStop(0.55, cfg.dripBody || "rgba(255, 180, 38, 0.92)");
-      grad.addColorStop(1, cfg.dripDeep || "rgba(198, 96, 16, 0.92)");
       traceDrip(0, 0);
-      ctx.fillStyle = grad;
+      ctx.fillStyle = cfg.dripBody || "rgba(255, 180, 38, 0.92)";
       ctx.fill();
 
       ctx.beginPath();
@@ -3429,12 +3503,8 @@ export class FeastEngine {
     ctx.fillStyle = "rgba(20, 9, 4, 0.24)";
     ctx.fill();
 
-    const grad = ctx.createLinearGradient(x1, y1, x2, y2);
-    grad.addColorStop(0, deepCol || "rgba(218, 122, 20, 0.85)");
-    grad.addColorStop(0.5, bodyCol || "rgba(255, 200, 56, 0.88)");
-    grad.addColorStop(1, deepCol || "rgba(218, 122, 20, 0.85)");
     traceRibbon(0, 0);
-    ctx.fillStyle = grad;
+    ctx.fillStyle = bodyCol || "rgba(255, 200, 56, 0.88)";
     ctx.fill();
 
     ctx.beginPath();
@@ -3450,7 +3520,6 @@ export class FeastEngine {
 
   _renderSteam(ctx) {
     ctx.save();
-    ctx.globalCompositeOperation = "screen";
     ctx.lineCap = "round";
 
     const heatBoost = 1 + (this.heat / 100) * 0.22;
@@ -3532,16 +3601,11 @@ export class FeastEngine {
       else ctx.lineTo(x, y);
     }
 
-    const grad = ctx.createLinearGradient(baseX, yStart, baseX, yEnd);
-    grad.addColorStop(0, "rgba(255, 248, 236, 0)");
-    grad.addColorStop(0.35, `rgba(255, 248, 236, ${alpha.toFixed(3)})`);
-    grad.addColorStop(0.72, `rgba(255, 248, 236, ${(alpha * 0.62).toFixed(3)})`);
-    grad.addColorStop(1, "rgba(255, 248, 236, 0)");
-
-    ctx.strokeStyle = grad;
+    ctx.strokeStyle = `rgba(255, 248, 236, ${(alpha * 0.58).toFixed(3)})`;
     ctx.lineWidth = sw.width * sizeScale * (0.85 + 0.55 * sw.t);
     ctx.stroke();
 
+    ctx.strokeStyle = `rgba(255, 250, 240, ${(alpha * 0.85).toFixed(3)})`;
     ctx.lineWidth = sw.width * sizeScale * 0.34;
     ctx.stroke();
   }
@@ -3560,30 +3624,27 @@ export class FeastEngine {
       const cleared = Boolean(ds?.cleared);
       const started = Boolean(ds && ds.bites > 0 && !cleared);
       const isSpecial = Boolean(dish.isOrderedSpecial && !cleared);
-      const label = cleared ? "✓ 已光盘" : isSpecial ? `★ ${dish.shortName}` : dish.shortName;
+      const label = cleared ? "已光盘" : isSpecial ? `★ ${dish.shortName}` : dish.shortName;
 
-      ctx.font = '600 11.5px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif';
+      ctx.font = `600 12px ${this.fontFamily}`;
       const tw = ctx.measureText(label).width;
-      const pillW = tw + (cleared ? 22 : 26);
-      const pillH = 22;
+      const pillW = tw + (cleared ? 24 : 28);
+      const pillH = 24;
       const x0 = tl.cx - pillW * 0.5;
       const y0 = tl.pillY - pillH * 0.5;
-      const r = 11;
+      const r = 12;
 
       ctx.save();
-      ctx.fillStyle = "rgba(8, 3, 1, 0.36)";
+      ctx.fillStyle = "rgba(8, 3, 1, 0.38)";
       this._roundRect(ctx, x0, y0 + 2.5, pillW, pillH, r);
       ctx.fill();
 
-      ctx.fillStyle = cleared ? "rgba(22, 26, 20, 0.58)" : "rgba(18, 10, 5, 0.64)";
+      ctx.fillStyle = cleared ? "rgba(22, 26, 20, 0.62)" : "rgba(18, 10, 5, 0.68)";
       this._roundRect(ctx, x0, y0, pillW, pillH, r);
       ctx.fill();
 
-      const sheenGrad = ctx.createLinearGradient(x0, y0, x0, y0 + pillH * 0.55);
-      sheenGrad.addColorStop(0, "rgba(255, 246, 232, 0.12)");
-      sheenGrad.addColorStop(1, "rgba(255, 246, 232, 0)");
-      ctx.fillStyle = sheenGrad;
-      this._roundRect(ctx, x0, y0, pillW, pillH, r);
+      ctx.fillStyle = "rgba(255, 246, 232, 0.08)";
+      this._roundRect(ctx, x0 + 2, y0 + 1, pillW - 4, pillH * 0.44, r * 0.5);
       ctx.fill();
 
       ctx.strokeStyle = cleared
@@ -3631,7 +3692,7 @@ export class FeastEngine {
       if (p.kind === "crumbChip") {
         const s = p.chip.size * p.scale;
         ctx.rotate(p.rot);
-        ctx.drawImage(p.chip.canvas, -s * 0.5, -s * 0.5, s, s);
+        ctx.drawImage(p.chip.atlas, p.chip.sx, p.chip.sy, p.chip.size, p.chip.size, -s * 0.5, -s * 0.5, s, s);
       } else if (p.kind === "glassShard") {
         ctx.rotate(p.rot);
         ctx.fillStyle = p.tint;
@@ -3695,45 +3756,41 @@ export class FeastEngine {
     }
   }
 
-  _renderAtmosphericOverlays(ctx) {
-    // 1. jq warm spicy/greasy vignette when heat > 55%
+  _renderAtmosphericOverlays(ctx, cw = LOGICAL_W, ch = LOGICAL_H) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const ov = this._ensureOverlayCache();
+
+    // 1. Warm spicy/greasy vignette when heat > 55% (pre-baked offscreen overlay!)
     if (this.heat > 55 && this.feverTimeLeft <= 0) {
       const intensity = clamp((this.heat - 55) / 45, 0, 1);
       const pulse = 0.75 + 0.25 * Math.sin(this.time * 7);
-      const vg = ctx.createRadialGradient(LOGICAL_W / 2, LOGICAL_H / 2, 160, LOGICAL_W / 2, LOGICAL_H / 2, 540);
-      vg.addColorStop(0, "rgba(255, 80, 30, 0)");
-      vg.addColorStop(1, `rgba(235, 58, 20, ${(0.38 * intensity * pulse).toFixed(3)})`);
-      ctx.fillStyle = vg;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-    }
-
-    // 2. jq cute spicy fire puff flash
-    if (this.spicyFlash > 0) {
       ctx.save();
-      ctx.globalAlpha = clamp(this.spicyFlash * 1.2, 0, 0.72);
-      const fg = ctx.createRadialGradient(238, LOGICAL_H - 120, 20, 238, LOGICAL_H - 120, 220);
-      fg.addColorStop(0, "rgba(255, 220, 90, 0.9)");
-      fg.addColorStop(0.5, "rgba(255, 90, 20, 0.5)");
-      fg.addColorStop(1, "rgba(255, 50, 10, 0)");
-      ctx.fillStyle = fg;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+      ctx.globalAlpha = clamp(intensity * pulse * 0.9, 0, 0.92);
+      ctx.drawImage(ov.spicyVig, 0, 0, cw, ch);
       ctx.restore();
     }
 
-    // 3. jq icy sparkling FEVER wave wash + pulsing icy cyan frame!
+    // 2. Cute spicy fire puff flash
+    if (this.spicyFlash > 0) {
+      ctx.save();
+      ctx.globalAlpha = clamp(this.spicyFlash * 1.1, 0, 0.75);
+      ctx.drawImage(ov.spicyFlash, 0, 0, cw, ch);
+      ctx.restore();
+    }
+
+    // 3. Icy sparkling FEVER wave wash + pulsing icy cyan frame!
     if (this.feverTimeLeft > 0 || this.feverFlash > 0) {
-      const a = Math.max(this.feverFlash * 0.68, this.feverTimeLeft > 0 ? 0.36 : 0);
-      const ig = ctx.createRadialGradient(LOGICAL_W / 2, LOGICAL_H / 2, 175, LOGICAL_W / 2, LOGICAL_H / 2, 540);
-      ig.addColorStop(0, "rgba(120, 240, 255, 0)");
-      ig.addColorStop(1, `rgba(56, 217, 245, ${a.toFixed(3)})`);
-      ctx.fillStyle = ig;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+      const a = Math.max(this.feverFlash * 0.85, this.feverTimeLeft > 0 ? 0.65 : 0);
+      ctx.save();
+      ctx.globalAlpha = clamp(a, 0, 0.9);
+      ctx.drawImage(ov.feverVig, 0, 0, cw, ch);
+      ctx.restore();
 
       if (this.feverTimeLeft > 0) {
         ctx.save();
         ctx.strokeStyle = `rgba(170, 248, 255, ${(0.52 + 0.32 * Math.sin(this.time * 11)).toFixed(3)})`;
-        ctx.lineWidth = 9;
-        ctx.strokeRect(4.5, 4.5, LOGICAL_W - 9, LOGICAL_H - 9);
+        ctx.lineWidth = Math.max(6, Math.round(Math.min(cw, ch) * 0.016));
+        ctx.strokeRect(4, 4, cw - 8, ch - 8);
         ctx.restore();
       }
     }

@@ -724,6 +724,12 @@ function bakeSquidFoilFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha, se
     iImgData.data.set(innerRGBA);
     ictx.putImageData(iImgData, 0, 0);
 
+    const bitSize = 24;
+    const bitCanvas = document.createElement("canvas");
+    bitCanvas.width = bitSize;
+    bitCanvas.height = bitSize;
+    const bctx = bitCanvas.getContext("2d");
+
     const stampBits = (srcList, count, minSz, maxSz) => {
       const nSrc = srcList.length >> 1;
       if (nSrc < 10) return;
@@ -759,15 +765,21 @@ function bakeSquidFoilFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha, se
         fctx.fill();
         fctx.restore();
 
-        // Clipped real photo bit
-        fctx.save();
-        fctx.translate(dx, dy);
-        fctx.beginPath();
-        poly.forEach((p, idx) => (idx === 0 ? fctx.moveTo(p[0], p[1]) : fctx.lineTo(p[0], p[1])));
-        fctx.closePath();
-        fctx.clip();
-        fctx.drawImage(innerCanvas, sx - sz, sy - sz, sz * 2, sz * 2, -sz, -sz, sz * 2, sz * 2);
-        fctx.restore();
+        // Offscreen source-in masked real photo bit (zero clip()!)
+        const halfB = bitSize * 0.5;
+        bctx.globalCompositeOperation = "source-over";
+        bctx.clearRect(0, 0, bitSize, bitSize);
+        bctx.fillStyle = "#ffffff";
+        bctx.beginPath();
+        poly.forEach((p, idx) =>
+          idx === 0 ? bctx.moveTo(halfB + p[0], halfB + p[1]) : bctx.lineTo(halfB + p[0], halfB + p[1])
+        );
+        bctx.closePath();
+        bctx.fill();
+        bctx.globalCompositeOperation = "source-in";
+        bctx.drawImage(innerCanvas, sx - sz, sy - sz, sz * 2, sz * 2, halfB - sz, halfB - sz, sz * 2, sz * 2);
+        bctx.globalCompositeOperation = "source-over";
+        fctx.drawImage(bitCanvas, dx - halfB, dy - halfB);
       }
     };
 
@@ -1004,6 +1016,12 @@ function bakeLuosifenBrothFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha
     iImgData.data.set(innerRGBA);
     ictx.putImageData(iImgData, 0, 0);
 
+    const bitSize2 = 24;
+    const bitCanvas2 = document.createElement("canvas");
+    bitCanvas2.width = bitSize2;
+    bitCanvas2.height = bitSize2;
+    const bctx2 = bitCanvas2.getContext("2d");
+
     const stampBits = (srcList, count, minSz, maxSz) => {
       const nSrc = srcList.length >> 1;
       if (nSrc < 10) return;
@@ -1038,14 +1056,20 @@ function bakeLuosifenBrothFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha
         fctx.fill();
         fctx.restore();
 
-        fctx.save();
-        fctx.translate(dx, dy);
-        fctx.beginPath();
-        poly.forEach((p, idx) => (idx === 0 ? fctx.moveTo(p[0], p[1]) : fctx.lineTo(p[0], p[1])));
-        fctx.closePath();
-        fctx.clip();
-        fctx.drawImage(innerCanvas, sx - sz, sy - sz, sz * 2, sz * 2, -sz, -sz, sz * 2, sz * 2);
-        fctx.restore();
+        const halfB = bitSize2 * 0.5;
+        bctx2.globalCompositeOperation = "source-over";
+        bctx2.clearRect(0, 0, bitSize2, bitSize2);
+        bctx2.fillStyle = "#ffffff";
+        bctx2.beginPath();
+        poly.forEach((p, idx) =>
+          idx === 0 ? bctx2.moveTo(halfB + p[0], halfB + p[1]) : bctx2.lineTo(halfB + p[0], halfB + p[1])
+        );
+        bctx2.closePath();
+        bctx2.fill();
+        bctx2.globalCompositeOperation = "source-in";
+        bctx2.drawImage(innerCanvas, sx - sz, sy - sz, sz * 2, sz * 2, halfB - sz, halfB - sz, sz * 2, sz * 2);
+        bctx2.globalCompositeOperation = "source-over";
+        fctx.drawImage(bitCanvas2, dx - halfB, dy - halfB);
       }
     };
 
@@ -1054,7 +1078,7 @@ function bakeLuosifenBrothFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha
     stampBits(scallionSrc, 22, 2.4, 4.8);
   }
 
-  // Subtle floating glistening chili-oil bubble rings
+  // Subtle floating glistening chili-oil bubble rings (layered fills, zero gradient opacity ambiguity)
   fctx.save();
   for (let i = 0; i < 14; i++) {
     const a = i * 2.39996 + rng() * 0.35;
@@ -1062,26 +1086,26 @@ function bakeLuosifenBrothFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha
     const ox = cx + Math.cos(a) * dist;
     const oy = cy + Math.sin(a) * dist;
     const r = 3.5 + rng() * 8.5;
-    const oilGrad = fctx.createRadialGradient(ox - r * 0.25, oy - r * 0.25, r * 0.1, ox, oy, r);
-    oilGrad.addColorStop(0, "rgba(255, 224, 152, 0.34)");
-    oilGrad.addColorStop(0.55, "rgba(232, 82, 22, 0.18)");
-    oilGrad.addColorStop(0.9, "rgba(255, 168, 72, 0.42)");
-    oilGrad.addColorStop(1, "rgba(255, 168, 72, 0)");
-    fctx.fillStyle = oilGrad;
+    fctx.fillStyle = "rgba(232, 82, 22, 0.22)";
     fctx.beginPath();
     fctx.arc(ox, oy, r, 0, Math.PI * 2);
+    fctx.fill();
+    fctx.strokeStyle = "rgba(255, 168, 72, 0.42)";
+    fctx.lineWidth = 1.2;
+    fctx.stroke();
+    fctx.fillStyle = "rgba(255, 224, 152, 0.38)";
+    fctx.beginPath();
+    fctx.arc(ox - r * 0.25, oy - r * 0.25, r * 0.32, 0, Math.PI * 2);
     fctx.fill();
   }
   fctx.restore();
 
-  // Iconic brushed-steel 9-grid divider bars clipped cleanly inside the hotpot basin!
+  // Iconic brushed-steel 9-grid divider bars trimmed to exact circular chords (zero clip()!)
   if (drawGrid) {
     fctx.save();
-    fctx.beginPath();
-    fctx.arc(cx, cy, innerR * 0.99, 0, Math.PI * 2);
-    fctx.clip();
-
+    const clipR = innerR * 0.99;
     const off = innerR * 0.34;
+    const halfChord = Math.sqrt(Math.max(0, clipR * clipR - off * off));
     const drawBar = (x1, y1, x2, y2) => {
       fctx.lineCap = "butt";
       fctx.strokeStyle = "rgba(32, 8, 4, 0.55)";
@@ -1106,10 +1130,10 @@ function bakeLuosifenBrothFloor(innerRGBA, innerW, innerH, innerBasin, origAlpha
       fctx.stroke();
     };
 
-    drawBar(cx - off, cy - innerR, cx - off, cy + innerR);
-    drawBar(cx + off, cy - innerR, cx + off, cy + innerR);
-    drawBar(cx - innerR, cy - off, cx + innerR, cy - off);
-    drawBar(cx - innerR, cy + off, cx + innerR, cy + off);
+    drawBar(cx - off, cy - halfChord, cx - off, cy + halfChord);
+    drawBar(cx + off, cy - halfChord, cx + off, cy + halfChord);
+    drawBar(cx - halfChord, cy - off, cx + halfChord, cy - off);
+    drawBar(cx - halfChord, cy + off, cx + halfChord, cy + off);
     fctx.restore();
   }
 
@@ -1137,15 +1161,24 @@ function buildCrumbSpriteBank(dishImg, outerRGBA, seed) {
   srcCanvas.height = W;
   srcCanvas.getContext("2d").drawImage(dishImg, 0, 0, W, W);
 
+  const cell = 24;
+  const cols = 6;
+  const rows = 4;
+  const atlas = document.createElement("canvas");
+  atlas.width = cell * cols;
+  atlas.height = cell * rows;
+  const actx = atlas.getContext("2d");
+
+  const scratch = document.createElement("canvas");
+  scratch.width = cell;
+  scratch.height = cell;
+  const ctx = scratch.getContext("2d");
+
   const chips = [];
   for (let i = 0; i < 24; i++) {
     // 58% ultra-fine crispy crumbs (rad 1.6..3.0), 29% small flakes (3.0..4.8), 13% accent medium bits (4.8..6.4)
     const rad = i < 14 ? 1.6 + rng() * 1.4 : i < 21 ? 3.0 + rng() * 1.8 : 4.8 + rng() * 1.6;
-    const sz = Math.ceil(rad * 2 + 4);
-    const c = document.createElement("canvas");
-    c.width = sz;
-    c.height = sz;
-    const ctx = c.getContext("2d");
+    const sz = Math.min(cell, Math.ceil(rad * 2 + 4));
     const cx = sz * 0.5;
     const cy = sz * 0.5;
 
@@ -1155,7 +1188,9 @@ function buildCrumbSpriteBank(dishImg, outerRGBA, seed) {
 
     const nv = 5 + ((rng() * 4) | 0);
     const a0 = rng() * Math.PI * 2;
-    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, cell, cell);
+    ctx.fillStyle = "#ffffff";
     ctx.beginPath();
     for (let v = 0; v < nv; v++) {
       const a = a0 + (v / nv) * Math.PI * 2 + (rng() - 0.5) * 0.4;
@@ -1166,19 +1201,22 @@ function buildCrumbSpriteBank(dishImg, outerRGBA, seed) {
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.clip();
+    ctx.fill();
+    ctx.globalCompositeOperation = "source-in";
     ctx.drawImage(srcCanvas, sx - rad, sy - rad, rad * 2, rad * 2, cx - rad, cy - rad, rad * 2, rad * 2);
 
-    // Subtle upper-left sunlit rim glint on each real crumb chip
-    const grad = ctx.createLinearGradient(0, 0, sz, sz);
-    grad.addColorStop(0, "rgba(255, 244, 214, 0.24)");
-    grad.addColorStop(0.55, "rgba(255, 244, 214, 0)");
-    grad.addColorStop(1, "rgba(24, 10, 4, 0.28)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, sz, sz);
-    ctx.restore();
+    // Subtle upper-left sunlit rim glint & lower-right shade (source-atop, zero clip/gradient opacity ambiguity)
+    ctx.globalCompositeOperation = "source-atop";
+    ctx.fillStyle = "rgba(255, 244, 214, 0.20)";
+    ctx.fillRect(0, 0, sz * 0.55, sz * 0.55);
+    ctx.fillStyle = "rgba(24, 10, 4, 0.22)";
+    ctx.fillRect(sz * 0.45, sz * 0.45, sz * 0.55, sz * 0.55);
+    ctx.globalCompositeOperation = "source-over";
 
-    chips.push({ canvas: c, size: sz, rad });
+    const ax = (i % cols) * cell;
+    const ay = Math.floor(i / cols) * cell;
+    actx.drawImage(scratch, 0, 0, sz, sz, ax, ay, sz, sz);
+    chips.push({ atlas, sx: ax, sy: ay, size: sz, rad });
   }
   return chips;
 }
@@ -2401,7 +2439,7 @@ function stampRealCrumbs(dishState, wx, wy, spreadR, count) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(rot);
-    ctx.drawImage(chip.canvas, -drawS * 0.5, -drawS * 0.5, drawS, drawS);
+    ctx.drawImage(chip.atlas, chip.sx, chip.sy, chip.size, chip.size, -drawS * 0.5, -drawS * 0.5, drawS, drawS);
     ctx.restore();
   }
 }
@@ -2547,6 +2585,18 @@ function refreshFoilEdibleMask(dishState) {
     data[i * 4 + 3] = a > 0.08 ? clamp(a * 255, 0, 255) | 0 : 0;
   }
   dishState.edibleMaskCtx.putImageData(dishState.edibleMaskImgData, 0, 0);
+}
+
+// Mask an equal-size WORK_SIZE offscreen canvas to remaining edible food (1:1 at 0,0)
+export function maskWorkCanvasToFood(targetCtx, dishState) {
+  if (!targetCtx || !dishState) return;
+  const W = WORK_SIZE;
+  const maskCanvas = isVesselMode(dishState.cfg) ? dishState.edibleMaskCanvas : dishState.dishCanvas;
+  if (!maskCanvas) return;
+  targetCtx.save();
+  targetCtx.globalCompositeOperation = "destination-in";
+  targetCtx.drawImage(maskCanvas, 0, 0, W, W);
+  targetCtx.restore();
 }
 
 // Clip persistent sauce/toppings cleanly to remaining edible food (zero floating toppings in bitten voids!)
