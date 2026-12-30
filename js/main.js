@@ -222,6 +222,7 @@ let isPausedByVisibility = false;
 let pendingModalTimer = null;
 let pendingArmedSauceTimer = null;
 let pendingAutoReturnTimer = null;
+let pendingEnterToken = 0;
 const sauceButtons = new Map();
 
 function createInitialState() {
@@ -442,7 +443,9 @@ function syncUi() {
   captionTableEl.classList.toggle("is-visible", showTableCue);
   captionTableEl.classList.toggle("is-dimmed", showTableDimCue);
   captionTableEl.setAttribute("aria-hidden", String(!showTableCue && !showTableDimCue));
-  captionTableEl.textContent = "轻点菜品开吃 · 下方调味随便撒";
+  captionTableEl.textContent = engine.tableReady
+    ? "轻点菜品开吃 · 下方调味随便撒"
+    : "🍳 热菜陆续上桌中 · 稍候开炫";
 
   if (dishState) {
     guideMainEl.textContent = dishState.guideMain || MODE_GUIDE_MAIN[dishState.mode] || "点哪里，啃哪里";
@@ -515,6 +518,7 @@ function syncUi() {
 
 // === Session Lifecycle ===
 function startSession() {
+  pendingEnterToken += 1;
   clearPendingModalTimer();
   clearPendingArmedSauceTimer();
   clearPendingAutoReturnTimer();
@@ -835,6 +839,7 @@ function handleAllCleared(biteRes) {
 }
 
 function returnFromCloseup() {
+  pendingEnterToken += 1;
   if (engine.cameraMode !== "closeup") return;
   if (state.phase === "ended" || state.phase === "timeout_prompt") return;
 
@@ -860,6 +865,28 @@ function returnFromCloseup() {
 }
 
 function enterDishCloseup(dishIndex) {
+  const readyDs = engine.ensureDishState(dishIndex);
+  if (!readyDs) {
+    const dish = sessionDishes[dishIndex];
+    if (!dish) return false;
+    const token = ++pendingEnterToken;
+    engine.addSfxPopup(`🍳 ${dish.shortName}马上上桌...`, 270, 320, "#ffe294", 19);
+    engine.prepareDish(dishIndex).then((ds) => {
+      if (
+        token !== pendingEnterToken ||
+        !ds ||
+        engine.cameraMode !== "table" ||
+        state.phase === "ended" ||
+        state.phase === "timeout_prompt"
+      ) {
+        return;
+      }
+      enterDishCloseup(dishIndex);
+    });
+    return false;
+  }
+
+  pendingEnterToken += 1;
   const entered = engine.enterCloseup(dishIndex, { allowCleared: false });
   if (!entered) return false;
 
@@ -1702,13 +1729,17 @@ stageShell.addEventListener("contentvisibilityautostatechange", (event) => {
   else resumeLoop();
 });
 
-async function init() {
+function init() {
   buildSauceDock();
-  engine.dishes = sessionDishes;
-  await engine.loadAssets();
+  engine.setDishes(sessionDishes);
   updateOrderButton();
   startSession();
   rafId = requestAnimationFrame(tick);
+
+  engine.loadInitialAssets(sessionDishes).then(() => {
+    audio.preload();
+    syncUi();
+  });
 }
 
 init();

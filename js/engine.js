@@ -62,7 +62,7 @@ function easeOutBack(t) {
 export class FeastEngine {
   constructor(canvas) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d", { alpha: false });
+    this.ctx = canvas.getContext("2d", { alpha: true });
     this.logicalW = LOGICAL_W;
     this.logicalH = LOGICAL_H;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -70,7 +70,13 @@ export class FeastEngine {
     this.canvas.height = LOGICAL_H * this.dpr;
 
     this.images = {};
+    this._imagePromises = new Map();
+    this._imageLoadedAt = Object.create(null);
+    this._loadingStarted = false;
+    this._bakeQueue = [];
+    this._bakeScheduled = false;
     this.bgBlurCanvas = null;
+    this.tableReady = false;
     this.assetsReady = false;
 
     this.dishes = [...DISHES];
@@ -159,55 +165,190 @@ export class FeastEngine {
   // Asset Loading & Reset
   // ===========================================================================
 
-  async loadAssets() {
-    const entries = [
-      ["bg_table", "assets/bg_table.webp"],
-      ["prop_cola", "assets/prop_cola.webp"],
-      ...ALL_DISHES.map((d) => [`dish_${d.id}`, d.asset]),
-      ...ALL_DISHES.map((d) => [`inner_${d.id}`, d.innerAsset]),
-    ];
+  _loadImage(key, src) {
+    if (this.images[key]) {
+      return Promise.resolve(this.images[key]);
+    }
+    if (this._imagePromises.has(key)) {
+      return this._imagePromises.get(key);
+    }
+    const p = new Promise((resolve) => {
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        this.images[key] = img;
+        this._imageLoadedAt[key] = performance.now();
+        this._imagePromises.delete(key);
+        if (key === "bg_table") {
+          this._bakeSoftBgTable();
+        }
+        resolve(img);
+      };
+      img.onerror = () => {
+        this._imagePromises.delete(key);
+        resolve(null);
+      };
+      img.src = src;
+    });
+    this._imagePromises.set(key, p);
+    return p;
+  }
 
-    await Promise.all(
-      entries.map(
-        ([key, src]) =>
-          new Promise((resolve) => {
-            const img = new Image();
-            img.decoding = "async";
-            img.onload = () => {
-              this.images[key] = img;
-              resolve();
-            };
-            img.onerror = () => resolve();
-            img.src = src;
-          })
-      )
+  _enqueueBake(dishId) {
+    if (!dishId || this._dishStateCache.has(dishId)) return;
+    if (!this._bakeQueue.includes(dishId)) {
+      this._bakeQueue.push(dishId);
+    }
+    this._scheduleNextBake();
+  }
+
+  _scheduleNextBake() {
+    if (this._bakeScheduled || this._bakeQueue.length === 0) return;
+    this._bakeScheduled = true;
+
+    const run = () => {
+      this._bakeScheduled = false;
+      if (this._bakeQueue.length === 0) return;
+      // Defer heavy pixel bake while a camera zoom animation is active for silky 60fps
+      if (this._zoomElapsed < ZOOM_DURATION) {
+        this._scheduleNextBake();
+        return;
+      }
+
+      // Prioritize dishes currently placed on the active table
+      let pickIdx = this._bakeQueue.findIndex((id) => this.dishes.some((d) => d.id === id));
+      if (pickIdx < 0) {
+        this._bakeQueue.length = 0;
+        return;
+      }
+      const [dishId] = this._bakeQueue.splice(pickIdx, 1);
+      const dishIndex = this.dishes.findIndex((d) => d.id === dishId);
+      if (dishIndex >= 0 && !this._dishStateCache.has(dishId)) {
+        this.ensureDishState(dishIndex);
+      }
+      if (this._bakeQueue.length > 0) {
+        this._scheduleNextBake();
+      }
+    };
+
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(run, { timeout: 220 });
+    } else {
+      setTimeout(run, 24);
+    }
+  }
+
+  _preloadInnerAndWarm(dishes = this.dishes) {
+    const activeDishes = Array.isArray(dishes) && dishes.length > 0 ? dishes : [...this.dishes];
+    const activeIds = new Set(activeDishes.map((d) => d.id));
+
+    const innerTasks = activeDishes.map((d) =>
+      this._loadImage(`inner_${d.id}`, d.innerAsset).then((img) => {
+        if (img && this.images[`dish_${d.id}`]) {
+          this._enqueueBake(d.id);
+        }
+        return img;
+      })
     );
 
-    this._bakeSoftBgTable();
+    // After active table inner cuts finish, warm remaining orderable dishes in background (image cache only)
+    Promise.all(innerTasks).then(() => {
+      for (const d of ALL_DISHES) {
+        if (activeIds.has(d.id)) continue;
+        this._loadImage(`dish_${d.id}`, d.asset);
+        this._loadImage(`inner_${d.id}`, d.innerAsset);
+      }
+    });
+  }
 
+  async loadInitialAssets(dishes = this.dishes) {
+    this._loadingStarted = true;
+    this.tableReady = false;
+    const activeDishes = Array.isArray(dishes) && dishes.length > 0 ? dishes : [...this.dishes];
+
+    const criticalEntries = [
+      ["bg_table", "assets/bg_table.webp"],
+      ["prop_cola", "assets/prop_cola.webp"],
+      ...activeDishes.map((d) => [`dish_${d.id}`, d.asset]),
+    ];
+
+    await Promise.all(criticalEntries.map(([key, src]) => this._loadImage(key, src)));
+
+    this.tableReady = true;
     this.assetsReady = true;
-    this.setDishes(this.dishes);
+
+    // Non-blocking background stage: inner slices -> idle per-dish bake -> remaining orderable dishes
+    this._preloadInnerAndWarm(activeDishes);
+  }
+
+  async loadAssets() {
+    return this.loadInitialAssets(this.dishes);
+  }
+
+  async loadDishesAssets(dishes = this.dishes) {
+    const activeDishes = Array.isArray(dishes) && dishes.length > 0 ? dishes : [...this.dishes];
+    await Promise.all(activeDishes.map((d) => this._loadImage(`dish_${d.id}`, d.asset)));
+    this._preloadInnerAndWarm(activeDishes);
+  }
+
+  ensureDishState(dishIndex) {
+    if (dishIndex < 0 || dishIndex >= this.dishes.length) return null;
+    const dish = this.dishes[dishIndex];
+    if (!dish) return null;
+
+    if (this.dishStates[dishIndex] && this.dishStates[dishIndex].dishDef?.id === dish.id) {
+      return this.dishStates[dishIndex];
+    }
+
+    let ds = this._dishStateCache.get(dish.id);
+    if (ds) {
+      ds.index = dishIndex;
+      ds.dishDef = dish;
+      resetDishState(ds);
+      this.dishStates[dishIndex] = ds;
+      return ds;
+    }
+
+    const dishImg = this.images[`dish_${dish.id}`];
+    const innerImg = this.images[`inner_${dish.id}`];
+    if (!dishImg || !innerImg) return null;
+
+    ds = createDishState(dish, dishIndex, dishImg, innerImg);
+    this._dishStateCache.set(dish.id, ds);
+    this.dishStates[dishIndex] = ds;
+    return ds;
+  }
+
+  async prepareDish(dishIndex) {
+    const immediate = this.ensureDishState(dishIndex);
+    if (immediate) return immediate;
+
+    const dish = this.dishes[dishIndex];
+    if (!dish) return null;
+
+    await Promise.all([
+      this._loadImage(`dish_${dish.id}`, dish.asset),
+      this._loadImage(`inner_${dish.id}`, dish.innerAsset),
+    ]);
+
+    if (this.dishes[dishIndex]?.id !== dish.id) return null;
+    return this.ensureDishState(dishIndex);
   }
 
   setDishes(dishes) {
     this.dishes = Array.isArray(dishes) && dishes.length > 0 ? dishes : [...DISHES];
-    if (!this.assetsReady) return;
     this.dishStates = this.dishes.map((dish, idx) => {
-      let ds = this._dishStateCache.get(dish.id);
-      if (!ds) {
-        const dishImg = this.images[`dish_${dish.id}`];
-        const innerImg = this.images[`inner_${dish.id}`];
-        if (!dishImg || !innerImg) return null;
-        ds = createDishState(dish, idx, dishImg, innerImg);
-        this._dishStateCache.set(dish.id, ds);
-      } else {
-        ds.index = idx;
-        ds.dishDef = dish;
-        resetDishState(ds);
-      }
+      const ds = this._dishStateCache.get(dish.id);
+      if (!ds) return null;
+      ds.index = idx;
+      ds.dishDef = dish;
+      resetDishState(ds);
       return ds;
     });
     this.resetVisuals();
+    if (this._loadingStarted) {
+      this.loadDishesAssets(this.dishes);
+    }
   }
 
   _bakeSoftBgTable() {
@@ -415,7 +556,7 @@ export class FeastEngine {
   }
 
   hitTestTableDish(clientX, clientY) {
-    if (this.cameraMode !== "table" || this.zoomT > 0.35 || !this.assetsReady) return null;
+    if (this.cameraMode !== "table" || this.zoomT > 0.35) return null;
     const pt = this.getLogicalPoint(clientX, clientY);
 
     let bestIdx = -1;
@@ -444,8 +585,8 @@ export class FeastEngine {
   }
 
   enterCloseup(dishIndex, { allowCleared = false } = {}) {
-    if (dishIndex < 0 || dishIndex >= this.dishes.length || !this.assetsReady) return false;
-    const ds = this.dishStates[dishIndex];
+    if (dishIndex < 0 || dishIndex >= this.dishes.length) return false;
+    const ds = this.ensureDishState(dishIndex);
     if (!ds) return false;
     if (ds.cleared && !allowCleared) return false;
 
@@ -488,13 +629,13 @@ export class FeastEngine {
   // ===========================================================================
 
   biteAt(clientX, clientY, opts = {}) {
-    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
+    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0) return null;
     const pt = this.getLogicalPoint(clientX, clientY);
     return this.biteAtLogical(pt.x, pt.y, opts);
   }
 
   biteAtLogical(lx, ly, { isFever = false, scaleMult = 1.0, isPerfect = false, sfxWord = "", scoreGain = 0 } = {}) {
-    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
+    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0) return null;
     return this._executeLogicalBite(this.activeDishIndex, lx, ly, {
       isFever,
       scaleMult,
@@ -650,7 +791,7 @@ export class FeastEngine {
   }
 
   startDrag(clientX, clientY) {
-    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0 || !this.assetsReady) return null;
+    if (this.cameraMode !== "closeup" || this.activeDishIndex < 0) return null;
     const idx = this.activeDishIndex;
     const ds = this.dishStates[idx];
     const dish = this.dishes[idx];
@@ -2138,90 +2279,88 @@ export class FeastEngine {
     // 1. Blended Izakaya Curtain + Rustic Sunlit Walnut Table Backdrop
     this._renderBackground(ctx);
 
-    if (this.assetsReady) {
-      // 2. Clean-Plate & Bamboo Skewer Tower (upper-right, jq migration!)
-      this._drawCleanPlateTower(ctx);
+    // 2. Clean-Plate & Bamboo Skewer Tower (upper-right, jq migration!)
+    this._drawCleanPlateTower(ctx);
 
-      // 3. Render dishes (non-selected first, selected dish on top)
-      if (!this.victoryReveal && !this.packedUpReveal) {
-        for (let i = 0; i < this.dishStates.length; i++) {
-          if (i === this.activeDishIndex) continue;
-          const tf = this._getDishTransform(i);
-          if (tf.alpha > 0.01) {
-            this._renderDish(ctx, i, tf);
-          }
-        }
-        if (this.activeDishIndex >= 0 && this.activeDishIndex < this.dishStates.length) {
-          this._renderDish(ctx, this.activeDishIndex, this._getDishTransform(this.activeDishIndex));
-        }
-      } else {
-        // Still show gleaming empty plates/skewers/oil subtly behind victory/pack-up reveal
-        for (let i = 0; i < this.dishStates.length; i++) {
-          const tf = this._getDishTransform(i);
-          if (tf.alpha > 0.01) {
-            this._renderDish(ctx, i, tf);
-          }
+    // 3. Render dishes (non-selected first, selected dish on top)
+    if (!this.victoryReveal && !this.packedUpReveal) {
+      for (let i = 0; i < this.dishes.length; i++) {
+        if (i === this.activeDishIndex) continue;
+        const tf = this._getDishTransform(i);
+        if (tf.alpha > 0.01) {
+          this._renderDish(ctx, i, tf);
         }
       }
-
-      // 4. Close-Up Mode Overlays: Curved Golden Arc Gauge + Squid Slurp Ring + Cheese Pull / Slurp Strands
-      if (this.zoomT > 0.35 && this.activeDishIndex >= 0 && !this.victoryReveal && !this.packedUpReveal) {
-        const activeDs = this.dishStates[this.activeDishIndex];
-        const activeDish = this.dishes[this.activeDishIndex];
-        const closeAlpha = clamp((this.zoomT - 0.35) / 0.45, 0, 1);
-
-        if (activeDs && !activeDs.cleared) {
-          if (activeDish.mode === "slurp") {
-            this._drawSquidSlurpRing(ctx, closeAlpha, activeDs);
-          }
-          this._drawGoldenTimingGuide(ctx, closeAlpha);
-        }
-        if (this.isHoldingStretch) {
-          this._drawCheesePullStrands(ctx);
-        }
-        if (this.isHoldingSlurp) {
-          this._drawVermicelliSlurp(ctx);
+      if (this.activeDishIndex >= 0 && this.activeDishIndex < this.dishes.length) {
+        this._renderDish(ctx, this.activeDishIndex, this._getDishTransform(this.activeDishIndex));
+      }
+    } else {
+      // Still show gleaming empty plates/skewers/oil subtly behind victory/pack-up reveal
+      for (let i = 0; i < this.dishes.length; i++) {
+        const tf = this._getDishTransform(i);
+        if (tf.alpha > 0.01) {
+          this._renderDish(ctx, i, tf);
         }
       }
-
-      // 5. Airborne Seasoning Pours & Playful Aroma Wisps + Flying Plates/Skewers
-      this._drawSaucePours(ctx);
-      this._drawSauceWisps(ctx);
-      this._drawFlyingProps(ctx);
-
-      // 6. Delicate Rising Hot Steam (anchored tightly to fresh hot cross-sections; OFF on tanghulu!)
-      if (!this.victoryReveal && !this.packedUpReveal) {
-        this._renderSteam(ctx);
-      }
-
-      // 7. Table-view frosted dish name capsules (smoothly fade out on zoom-in)
-      if (this.zoomT < 0.55 && !this.victoryReveal && !this.packedUpReveal) {
-        this._renderTableDishPills(ctx, clamp(1 - this.zoomT * 2.2, 0, 1));
-      }
-
-      // 8. Active finger-drag elastic cheese strands (for free drag on chicken)
-      if (this._drag.active && this._drag.strands.length > 0 && !this.isHoldingStretch) {
-        this._renderActiveDragStrands(ctx);
-      }
-
-      // 9. Spotless Victory Sparkles / Zero-Waste Packed Bento Box (jq migration!)
-      if (this.victoryReveal) {
-        this._drawSpotlessVictoryTable(ctx);
-      } else if (this.packedUpReveal) {
-        this._drawPackedBentoReveal(ctx);
-      }
-
-      // 10. Foreground Iced Cola Hold-to-Gulp Animation (jq migration!)
-      if (this.isHoldingCola) {
-        this._drawColaPourEffect(ctx);
-      }
-
-      // 11. Flying Crumb Sprites, Glass Shards, Oil Drops, Bubbles & Ice Crystals
-      this._renderParticles(ctx);
-
-      // 12. Restrained Compact SFX Popups (zero scrolling danmaku!)
-      this._drawSfxPopups(ctx);
     }
+
+    // 4. Close-Up Mode Overlays: Curved Golden Arc Gauge + Squid Slurp Ring + Cheese Pull / Slurp Strands
+    if (this.zoomT > 0.35 && this.activeDishIndex >= 0 && !this.victoryReveal && !this.packedUpReveal) {
+      const activeDs = this.dishStates[this.activeDishIndex];
+      const activeDish = this.dishes[this.activeDishIndex];
+      const closeAlpha = clamp((this.zoomT - 0.35) / 0.45, 0, 1);
+
+      if (activeDs && !activeDs.cleared) {
+        if (activeDish.mode === "slurp") {
+          this._drawSquidSlurpRing(ctx, closeAlpha, activeDs);
+        }
+        this._drawGoldenTimingGuide(ctx, closeAlpha);
+      }
+      if (this.isHoldingStretch) {
+        this._drawCheesePullStrands(ctx);
+      }
+      if (this.isHoldingSlurp) {
+        this._drawVermicelliSlurp(ctx);
+      }
+    }
+
+    // 5. Airborne Seasoning Pours & Playful Aroma Wisps + Flying Plates/Skewers
+    this._drawSaucePours(ctx);
+    this._drawSauceWisps(ctx);
+    this._drawFlyingProps(ctx);
+
+    // 6. Delicate Rising Hot Steam (anchored tightly to fresh hot cross-sections; OFF on tanghulu!)
+    if (!this.victoryReveal && !this.packedUpReveal) {
+      this._renderSteam(ctx);
+    }
+
+    // 7. Table-view frosted dish name capsules (smoothly fade out on zoom-in)
+    if (this.zoomT < 0.55 && !this.victoryReveal && !this.packedUpReveal) {
+      this._renderTableDishPills(ctx, clamp(1 - this.zoomT * 2.2, 0, 1));
+    }
+
+    // 8. Active finger-drag elastic cheese strands (for free drag on chicken)
+    if (this._drag.active && this._drag.strands.length > 0 && !this.isHoldingStretch) {
+      this._renderActiveDragStrands(ctx);
+    }
+
+    // 9. Spotless Victory Sparkles / Zero-Waste Packed Bento Box (jq migration!)
+    if (this.victoryReveal) {
+      this._drawSpotlessVictoryTable(ctx);
+    } else if (this.packedUpReveal) {
+      this._drawPackedBentoReveal(ctx);
+    }
+
+    // 10. Foreground Iced Cola Hold-to-Gulp Animation (jq migration!)
+    if (this.isHoldingCola) {
+      this._drawColaPourEffect(ctx);
+    }
+
+    // 11. Flying Crumb Sprites, Glass Shards, Oil Drops, Bubbles & Ice Crystals
+    this._renderParticles(ctx);
+
+    // 12. Restrained Compact SFX Popups (zero scrolling danmaku!)
+    this._drawSfxPopups(ctx);
 
     // 13. jq Atmosphere Overlays (Spicy Red Haze, Cute Spicy Puff, Icy FEVER Border Wave)
     this._renderAtmosphericOverlays(ctx);
@@ -2236,23 +2375,24 @@ export class FeastEngine {
 
   _renderBackground(ctx) {
     const bg = this.images.bg_table;
-    if (bg) {
-      const zoom = lerp(1.0, 1.18, this.zoomT);
-      const cw = bg.width / zoom;
-      const ch = bg.height / zoom;
-      const sx = (bg.width - cw) * 0.46;
-      const sy = (bg.height - ch) * 0.56;
-      ctx.drawImage(bg, sx, sy, cw, ch, 0, 0, LOGICAL_W, LOGICAL_H);
+    if (!bg) {
+      // Leave canvas transparent so .stage-shell CSS background (bg_table.webp + warm radial light) shows immediately
+      ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+      return;
+    }
 
-      if (this.bgBlurCanvas && this.zoomT > 0.04) {
-        ctx.save();
-        ctx.globalAlpha = this.zoomT * 0.55;
-        ctx.drawImage(this.bgBlurCanvas, 0, 0, LOGICAL_W, LOGICAL_H);
-        ctx.restore();
-      }
-    } else {
-      ctx.fillStyle = "#2b170e";
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+    const zoom = lerp(1.0, 1.18, this.zoomT);
+    const cw = bg.width / zoom;
+    const ch = bg.height / zoom;
+    const sx = (bg.width - cw) * 0.46;
+    const sy = (bg.height - ch) * 0.56;
+    ctx.drawImage(bg, sx, sy, cw, ch, 0, 0, LOGICAL_W, LOGICAL_H);
+
+    if (this.bgBlurCanvas && this.zoomT > 0.04) {
+      ctx.save();
+      ctx.globalAlpha = this.zoomT * 0.55;
+      ctx.drawImage(this.bgBlurCanvas, 0, 0, LOGICAL_W, LOGICAL_H);
+      ctx.restore();
     }
 
     // Warm sunlit key-light glow from upper-left
@@ -2927,7 +3067,66 @@ export class FeastEngine {
 
   _renderDish(ctx, dishIndex, tf) {
     const ds = this.dishStates[dishIndex];
-    if (!ds) return;
+    const dish = this.dishes[dishIndex];
+    if (!ds) {
+      if (!dish) return;
+      const imgKey = `dish_${dish.id}`;
+      const dishImg = this.images[imgKey];
+      const half = tf.drawSize * 0.5;
+      const sc = tf.shadowScale;
+
+      if (!dishImg) {
+        // Warm ceramic-plate silhouette shimmer while dish image streams in (never a black box!)
+        const pulse = 0.72 + 0.28 * Math.sin(this.time * 3.2 + dishIndex * 1.1);
+        ctx.save();
+        ctx.globalAlpha = tf.alpha * 0.52 * pulse;
+        ctx.translate(tf.cx, tf.cy + 6 * sc);
+        const rx = half * 0.66;
+        const ry = half * 0.48;
+        const g = ctx.createRadialGradient(-rx * 0.2, -ry * 0.25, rx * 0.1, 0, 0, rx);
+        g.addColorStop(0, "rgba(255, 224, 176, 0.24)");
+        g.addColorStop(0.68, "rgba(180, 118, 68, 0.14)");
+        g.addColorStop(1, "rgba(32, 16, 8, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 218, 164, ${(0.22 * pulse).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx * 0.84, ry * 0.84, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      // Smooth 200ms fade + subtle scale settle once outer dish photo arrives
+      const loadedAt = this._imageLoadedAt[imgKey] || 0;
+      const fadeT = loadedAt > 0 ? clamp((performance.now() - loadedAt) / 200, 0, 1) : 1;
+      const easeFade = easeOutCubic(fadeT);
+      const settle = lerp(0.95, 1.0, easeFade);
+      const drawSize = tf.drawSize * settle;
+      const drawHalf = drawSize * 0.5;
+
+      ctx.save();
+      ctx.globalAlpha = tf.alpha * easeFade;
+      ctx.translate(tf.cx, tf.cy);
+
+      // Soft warm grounding shadow on walnut table
+      const shGrad = ctx.createRadialGradient(8 * sc, 13 * sc, drawHalf * 0.1, 8 * sc, 13 * sc, drawHalf * 0.72);
+      shGrad.addColorStop(0, "rgba(20, 9, 3, 0.42)");
+      shGrad.addColorStop(0.7, "rgba(20, 9, 3, 0.18)");
+      shGrad.addColorStop(1, "rgba(20, 9, 3, 0)");
+      ctx.fillStyle = shGrad;
+      ctx.beginPath();
+      ctx.ellipse(8 * sc, 13 * sc, drawHalf * 0.72, drawHalf * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(tf.rotRad);
+      ctx.drawImage(dishImg, -drawHalf, -drawHalf, drawSize, drawSize);
+      ctx.restore();
+      return;
+    }
 
     const half = tf.drawSize * 0.5;
     const sc = tf.shadowScale;
@@ -3294,7 +3493,8 @@ export class FeastEngine {
       for (let di = 0; di < this.dishes.length; di++) {
         const dish = this.dishes[di];
         const ds = this.dishStates[di];
-        if (dish.isCold || !ds || ds.cleared) continue;
+        const canSteam = ds ? !ds.cleared : Boolean(this.images[`dish_${dish.id}`]);
+        if (dish.isCold || !canSteam) continue;
         const tl = dish.tableLayout;
         for (let k = 0; k < 3; k++) {
           const sw = this.steamWisps[(di * 3 + k) % this.steamWisps.length];

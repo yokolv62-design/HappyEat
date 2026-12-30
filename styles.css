@@ -127,7 +127,13 @@ button {
   border-radius: 22px;
   overflow: hidden;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.76), 0 0 0 1px rgba(255, 220, 170, 0.18);
-  background: var(--wood-dark);
+  background-color: var(--wood-dark);
+  background-image:
+    url("assets/bg_table.webp"),
+    radial-gradient(ellipse at 32% 28%, rgba(255, 198, 120, 0.18) 0%, rgba(72, 36, 18, 0.65) 48%, #24120a 100%);
+  background-size: cover, cover;
+  background-position: 46% 56%, center;
+  background-repeat: no-repeat;
   touch-action: manipulation;
   container-type: inline-size;
   --u: calc(100cqi / 540);

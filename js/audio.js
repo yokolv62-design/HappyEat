@@ -91,8 +91,6 @@ class AsmrAudioEngine {
     this._bgmPaused = false;
     this._bgmMode = "table"; // "table" | "closeup"
     this._bgmDuckTimer = null;
-
-    this.preload();
   }
 
   preload() {
@@ -120,6 +118,7 @@ class AsmrAudioEngine {
   }
 
   unlock() {
+    this.preload();
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return false;
