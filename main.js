@@ -117,6 +117,12 @@ const app = {
   get safe() {
     return (regions || computeRegions(wanted)).safe;
   },
+  get enteringDetail() {
+    return enteringDetail;
+  },
+  get enterStatusMsg() {
+    return enterStatusMsg;
+  },
   centeredBand(yTop, yBottom) {
     return centeredBand(yTop, yBottom, regions || computeRegions(wanted));
   },
@@ -177,18 +183,19 @@ function render() {
     ctx.fillStyle = "#2b160b";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
-  if (wanted !== "detail" || activeName === wanted || !box) return;
+  if (wanted !== "detail" || activeName === wanted) return;
+  const barRect = box || (regions && regions.safe) || DESIGN_BOUNDS;
   app.applyDesignTransform(ctx);
   ctx.fillStyle = "rgba(32, 16, 8, 0.90)";
-  ctx.fillRect(box.left, box.bottom - MIN_HIT, box.right - box.left, MIN_HIT);
+  ctx.fillRect(barRect.left, barRect.bottom - MIN_HIT, barRect.right - barRect.left, MIN_HIT);
   ctx.fillStyle = "#fff5e4";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.font = "28px " + font;
   ctx.fillText(
     loadFailed ? "详情加载失败，点此重试" : "正在上菜进入深夜食堂…",
-    (box.left + box.right) / 2,
-    box.bottom - MIN_HIT / 2
+    (barRect.left + barRect.right) / 2,
+    barRect.bottom - MIN_HIT / 2
   );
 }
 
@@ -286,19 +293,56 @@ function resize() {
 
 // ---------------- Pointer Input Dispatch ----------------
 let enteringDetail = false;
+let enteringDetailTimer = null;
+let enterStatusMsg = "";
+let enterStatusTimer = null;
+
+function clearEnterStatus() {
+  if (enterStatusTimer !== null) {
+    clearTimeout(enterStatusTimer);
+    enterStatusTimer = null;
+  }
+  if (enterStatusMsg) {
+    enterStatusMsg = "";
+    invalidate();
+  }
+}
+
+function showEnterStatus(msg) {
+  if (enterStatusTimer !== null) clearTimeout(enterStatusTimer);
+  enterStatusMsg = msg;
+  invalidate();
+  enterStatusTimer = setTimeout(() => {
+    enterStatusTimer = null;
+    enterStatusMsg = "";
+    invalidate();
+  }, 3500);
+}
+
+function clearEnteringDetail() {
+  if (enteringDetailTimer !== null) {
+    clearTimeout(enteringDetailTimer);
+    enteringDetailTimer = null;
+  }
+  if (enteringDetail) {
+    enteringDetail = false;
+    invalidate();
+  }
+}
+
 ["pointerdown", "pointermove", "pointerup", "pointercancel"].forEach((type) => {
   canvas.addEventListener(type, (e) => {
     const point = pointerToDesign(e);
     if (paused || !point) return;
+    const barRect = box || (regions && regions.safe) || DESIGN_BOUNDS;
     if (
       loadFailed &&
       wanted === "detail" &&
-      box &&
       type === "pointerup" &&
-      point.x >= box.left &&
-      point.x <= box.right &&
-      point.y >= box.bottom - MIN_HIT &&
-      point.y <= box.bottom
+      point.x >= barRect.left &&
+      point.x <= barRect.right &&
+      point.y >= barRect.bottom - MIN_HIT &&
+      point.y <= barRect.bottom
     ) {
       loadFailed = false;
       switchScene(wanted);
@@ -307,12 +351,36 @@ let enteringDetail = false;
       const action = active.onPointer(type, point, e);
       if (activeName === "feed" && action === "enter-detail" && requestDetail && !enteringDetail) {
         enteringDetail = true;
-        requestDetail()
+        clearEnterStatus();
+        invalidate();
+        let settled = false;
+        enteringDetailTimer = setTimeout(() => {
+          enteringDetailTimer = null;
+          if (!settled && enteringDetail) {
+            enteringDetail = false;
+            if (!paused && activeName === "feed") {
+              showEnterStatus("进入超时，请再点一次试试");
+            }
+            invalidate();
+          }
+        }, 1600);
+        Promise.resolve()
+          .then(() => requestDetail())
           .catch((err) => {
+            settled = true;
             console.warn("[scene] 进入详情失败", err);
+            const msg = String(err && (err.message || err.errMsg || err) || "");
+            if (!paused && activeName === "feed") {
+              showEnterStatus(
+                /unavailable|not support|不支持/i.test(msg)
+                  ? "当前抖音版本暂不支持，请更新后重试"
+                  : "进入失败，请再点一次试试"
+              );
+            }
           })
           .finally(() => {
-            enteringDetail = false;
+            settled = true;
+            clearEnteringDetail();
           });
       }
       if (type !== "pointermove") invalidate();
@@ -366,6 +434,8 @@ window.addEventListener("pagehide", (event) => {
   safeAreaSub?.unsubscribe();
 });
 dy.onLifecycleChange((state) => {
+  clearEnteringDetail();
+  clearEnterStatus();
   paused = !state.visible;
   if (paused) {
     active?.cancelPress?.();

@@ -672,7 +672,7 @@ export function drawEditorialCaption(ctx, band, yCenter, core, font, opts = {}) 
 }
 
 // 6. Compelling On-Theme Self-Drawn Feed Detail Entry CTA Button (Warm Night-Market Lacquer Signboard!)
-export function drawFeedDetailEntryButton(ctx, rect, font, pressed, time, drawFittedText) {
+export function drawFeedDetailEntryButton(ctx, rect, font, pressed, time, drawFittedText, entering = false) {
   const { x, y, w, h } = rect;
   const cx = x + w * 0.5;
   const cy = y + h * 0.5;
@@ -686,46 +686,52 @@ export function drawFeedDetailEntryButton(ctx, rect, font, pressed, time, drawFi
   const r = h * 0.5;
 
   // Warm outer aura pulse
-  const pulse = 0.22 + 0.10 * Math.sin(time * 3.6);
+  const pulse = 0.24 + 0.10 * Math.sin(time * 3.6);
   ctx.fillStyle = `rgba(255, 168, 62, ${pulse.toFixed(3)})`;
-  roundRectPath(ctx, bx - 6, by - 5, w + 12, h + 12, r + 6);
+  roundRectPath(ctx, bx - 7, by - 6, w + 14, h + 14, r + 7);
   ctx.fill();
 
   // Grounding shadow
-  ctx.fillStyle = "rgba(12, 4, 1, 0.55)";
-  roundRectPath(ctx, bx, by + 6, w, h, r);
+  ctx.fillStyle = "rgba(12, 4, 1, 0.58)";
+  roundRectPath(ctx, bx, by + 7, w, h, r);
   ctx.fill();
 
   // Rich warm crimson-amber signboard body (layered two-tone, zero per-frame gradient)
-  ctx.fillStyle = pressed ? "#d44b1e" : "#e35b24";
+  ctx.fillStyle = pressed || entering ? "#d44b1e" : "#e35b24";
   roundRectPath(ctx, bx, by, w, h, r);
   ctx.fill();
 
   // Upper honey-gold warm bevel highlight
-  ctx.fillStyle = pressed ? "rgba(255, 198, 92, 0.22)" : "rgba(255, 214, 118, 0.30)";
-  roundRectPath(ctx, bx + 4, by + 3, w - 8, h * 0.46, r * 0.55);
+  ctx.fillStyle = pressed || entering ? "rgba(255, 198, 92, 0.22)" : "rgba(255, 214, 118, 0.30)";
+  roundRectPath(ctx, bx + 5, by + 4, w - 10, h * 0.45, r * 0.55);
   ctx.fill();
 
   // Golden border rim
-  ctx.strokeStyle = pressed ? "#fff2c2" : "#ffd97d";
-  ctx.lineWidth = 3;
-  roundRectPath(ctx, bx + 1.5, by + 1.5, w - 3, h - 3, r);
+  ctx.strokeStyle = pressed || entering ? "#fff2c2" : "#ffd97d";
+  ctx.lineWidth = 3.4;
+  roundRectPath(ctx, bx + 1.7, by + 1.7, w - 3.4, h - 3.4, r);
   ctx.stroke();
 
   // Subtle decorative warm stars left & right (if wide enough)
-  if (w >= 280) {
-    drawSparkleStar(ctx, bx + 34, 0, 10, "#fff5cc");
-    drawSparkleStar(ctx, bx + w - 34, 0, 10, "#fff5cc");
+  const showStars = w >= 340;
+  if (showStars) {
+    drawSparkleStar(ctx, bx + 34, 0, 10.5, "#fff5cc");
+    drawSparkleStar(ctx, bx + w - 34, 0, 10.5, "#fff5cc");
   }
 
   // Crisp fitted CTA label (never squashed!)
   ctx.fillStyle = "#fffdf5";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const label = w < 220 ? "完整吃播" : "开炫完整深夜吃播";
+  const label = entering
+    ? "正在进入大桌面…"
+    : w < 180
+    ? "进大桌面"
+    : "进大桌面，看全部美食";
+  const textMaxW = w - (showStars ? 88 : 28);
   if (typeof drawFittedText === "function") {
-    drawFittedText(ctx, label, 0, 1, w - (w >= 280 ? 84 : 28), h - 14, {
-      fontSize: 34,
+    drawFittedText(ctx, label, 0, 1, textMaxW, h - 18, {
+      fontSize: 38,
       minFontSize: 24,
       fontFamily: font,
       fontWeight: "800",
@@ -733,8 +739,8 @@ export function drawFeedDetailEntryButton(ctx, rect, font, pressed, time, drawFi
       maxLines: 2,
     });
   } else {
-    ctx.font = `800 32px ${font}`;
-    ctx.fillText(label, 0, 1, w - 32);
+    ctx.font = `800 36px ${font}`;
+    ctx.fillText(label, 0, 1, textMaxW);
   }
   ctx.restore();
 }

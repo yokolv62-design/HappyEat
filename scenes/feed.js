@@ -3,7 +3,7 @@
 // - Full-bleed 100% viewport walnut table & lantern glow (zero letterboxing / picture-in-picture)
 // - Independent single-tap ONLY (no hold, drag, swipe, double-tap, rapid-combo, or modal popups)
 // - Tap any dish on the table to zoom in & tap to take crisp photorealistic ASMR bites right in Feed!
-// - Single distinct on-theme self-drawn CTA button ("开炫完整深夜吃播") triggers dy.enterDetail()
+// - Single distinct on-theme self-drawn CTA button ("进大桌面，看全部美食") triggers dy.enterDetail()
 // - Shares exact gameCore & FeastEngine state seamlessly when entering Detail!
 
 import {
@@ -16,9 +16,21 @@ import {
   drawFeedDetailEntryButton,
 } from "../js/uiCanvas.js";
 
-const TAP_SLOP = 22;
-const TAP_TIME = 750;
-const ENTRY_MIN_WIDTH = 140;
+const TAP_SLOP = 30;
+const TAP_TIME = 900;
+const ENTRY_MIN_WIDTH = 160;
+const ENTRY_DOWN_PAD = 8;
+const ENTRY_RELEASE_PAD = 24;
+
+function pointInExpandedRect(p, rect, pad) {
+  if (!rect) return false;
+  return (
+    p.x >= rect.x - pad &&
+    p.x <= rect.x + rect.w + pad &&
+    p.y >= rect.y - pad &&
+    p.y <= rect.y + rect.h + pad
+  );
+}
 
 export function createScene() {
   let app = null;
@@ -42,15 +54,18 @@ export function createScene() {
     const hudW = Math.min(topBand.width - 12, 620);
     const hudRect = { x: topBand.cx - hudW * 0.5, y: hudY, w: hudW, h: hudH };
 
-    // Single distinct self-drawn Detail entry button (36px above safe.bottom, height 92px)
+    // Prominent self-drawn Detail entry CTA positioned cleanly above bottom native overlays
+    const btnH = 116;
+    const bottomGap = Math.round(Math.max(84, Math.min(136, safeH * 0.115)));
     const entryBox = app.selfDrawnDetail
       ? app.placeCenteredHitbox({
-          width: Math.min(420, safeW - 24),
-          height: 92,
-          preferredY: safe.bottom - 46 - 38,
+          width: Math.min(548, safeW - 12),
+          height: btnH,
+          preferredY: safe.bottom - bottomGap - btnH * 0.5,
           hardMinWidth: ENTRY_MIN_WIDTH,
-          minHeight: 88,
-          bottomGap: 36,
+          minHeight: 96,
+          bottomGap,
+          avoidGap: 6,
         })
       : null;
     const entryRect = entryBox
@@ -108,8 +123,9 @@ export function createScene() {
     };
   }
 
-  function hitClassify(p, layout) {
-    if (layout.entryRect && pointInRect(p, layout.entryRect)) return "entry";
+  function hitClassify(p, layout, isRelease = false) {
+    const entryPad = isRelease ? ENTRY_RELEASE_PAD : ENTRY_DOWN_PAD;
+    if (layout.entryRect && pointInExpandedRect(p, layout.entryRect, entryPad)) return "entry";
     if (core.state.phase === "ended" && pointInRect(p, layout.replayRect)) return "replay";
     if (core.engine.cameraMode === "closeup" && core.state.phase !== "ended" && pointInRect(p, layout.backRect)) {
       return "back";
@@ -159,21 +175,21 @@ export function createScene() {
     onPointer(type, p, e) {
       if (!app || !core) return;
       const layout = computeLayout();
+      const now = performance.now();
       if (type === "pointerdown") {
-        if (!press || e.timeStamp - press.time > TAP_TIME) {
-          const hit = hitClassify(p, layout);
-          if (hit) {
-            press = {
-              id: e.pointerId,
-              x: e.clientX,
-              y: e.clientY,
-              time: e.timeStamp,
-              moved: false,
-              hit,
-              layout,
-            };
-            app.invalidate();
-          }
+        const hit = hitClassify(p, layout, false);
+        const canReplace = !press || now - press.time > TAP_TIME || (hit === "entry" && press.hit !== "entry");
+        if (hit && canReplace) {
+          press = {
+            id: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+            time: now,
+            moved: false,
+            hit,
+            layout,
+          };
+          app.invalidate();
         }
         return;
       }
@@ -185,8 +201,8 @@ export function createScene() {
       }
 
       let action;
-      if (type === "pointerup" && !press.moved && e.timeStamp - press.time <= TAP_TIME) {
-        const currentHit = hitClassify(p, press.layout);
+      if (type === "pointerup" && !press.moved && now - press.time <= TAP_TIME) {
+        const currentHit = hitClassify(p, press.layout, true);
         if (press.hit === "entry" && currentHit === "entry") {
           core.audio.playSoftClick();
           action = "enter-detail";
@@ -263,6 +279,22 @@ export function createScene() {
         ctx.restore();
       }
 
+      // Inline enter-detail status hint (non-modal, inside Feed safe zone) when host rejects/times out
+      if (layout.entryRect && app.enterStatusMsg) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `700 22px ${font}`;
+        const statusY = layout.entryRect.y + layout.entryRect.h + 26;
+        const statusBand = app.centeredBand(statusY - 18, statusY + 18);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "rgba(20, 8, 2, 0.82)";
+        ctx.strokeText(app.enterStatusMsg, statusBand.cx, statusY, statusBand.width - 16);
+        ctx.fillStyle = "#ffe39c";
+        ctx.fillText(app.enterStatusMsg, statusBand.cx, statusY, statusBand.width - 16);
+        ctx.restore();
+      }
+
       // Single prominent on-theme Detail Entry CTA Button
       if (layout.entryRect) {
         drawFeedDetailEntryButton(
@@ -271,7 +303,8 @@ export function createScene() {
           font,
           press?.hit === "entry" && !press.moved,
           animTime,
-          app.drawFittedText
+          app.drawFittedText,
+          Boolean(app.enteringDetail)
         );
       }
     },
