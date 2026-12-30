@@ -4,7 +4,7 @@
 
 export const GAME_CONFIG = {
   title: "干饭小饕餮：深夜光盘大作战",
-  durationSeconds: 68,
+  durationSeconds: 45,
   overtimeSeconds: 20,
   gracePeriodSeconds: 12,
   feverDurationSeconds: 7.5,

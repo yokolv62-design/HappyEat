@@ -228,7 +228,7 @@ function createInitialState() {
   return {
     phase: "ready", // "ready" | "playing" | "timeout_prompt" | "ended"
     elapsed: 0,
-    timeLeft: GAME_CONFIG.durationSeconds ?? 68,
+    timeLeft: GAME_CONFIG.durationSeconds ?? 45,
     overtimeUsed: false,
     score: 0,
     combo: 0,
@@ -236,10 +236,9 @@ function createInitialState() {
     heat: 0,
     feverLeft: 0,
     feverCount: 0,
-    spicyLockLeft: 0,
     spicyAlertLeft: 0,
     spicyHoldFullLeft: 0,
-    lastSpicyNudgeMs: 0,
+    lastSpicyPuffMs: 0,
     colaTapHintLeft: 0,
     colaCharges: GAME_CONFIG.colaCharges ?? 3,
     // Curated seasoning state
@@ -429,8 +428,8 @@ function syncUi() {
     heatBannerEl.classList.toggle("is-full", isHeatFull);
     heatBannerTextEl.textContent = isHeatFull
       ? hasCola
-        ? "🔥 油辣满格啦！快长按右下冰可乐解腻"
-        : "🔥 油辣满格啦！吃冰糖山楂或老麻酱缓辣"
+        ? "🔥 辣度满格！可继续吃或长按冰可乐暴走"
+        : "🔥 辣度满格！还能继续干饭（山楂/麻酱可缓辣）"
       : "🌶️ 油辣预警 · 可长按冰可乐解腻暴走！";
     setToggleVisibility(heatBannerEl, showHeatBanner);
   }
@@ -472,7 +471,7 @@ function syncUi() {
   colaTagEl.textContent = !hasCola
     ? "已喝光"
     : isHeatFull
-    ? "快长按解辣!"
+    ? "可长按暴走!"
     : superUrge
     ? "长按暴走!"
     : urgeCola
@@ -492,7 +491,7 @@ function syncUi() {
     if (showTapHint) {
       colaCalloutTextEl.textContent = "🧊 按住半秒一口闷！";
     } else if (showCritical) {
-      colaCalloutTextEl.textContent = "🔥 油辣满了！长按喝可乐";
+      colaCalloutTextEl.textContent = "🔥 辣满了！可喝可乐暴走";
     } else if (showUrgent) {
       colaCalloutTextEl.textContent = "❄️ 可喝可乐触发暴走！";
     } else if (showMild) {
@@ -639,44 +638,27 @@ function handleSauceTap(sauce, btnEl) {
 // === Heat, Precision Timing & 5-Mode Biting ===
 function addHeat(delta) {
   if (state.feverLeft > 0) return;
+  const prevHeat = state.heat;
   state.heat = Math.max(0, Math.min(100, state.heat + delta));
   engine.heat = state.heat;
 
-  if (state.heat >= 100 && state.spicyLockLeft <= 0) {
+  // Non-blocking full-heat feedback: players can keep eating to clean all plates without drinking cola
+  if (prevHeat < 100 && state.heat >= 100) {
     state.heat = 100;
-    state.spicyLockLeft = 0.75;
     state.spicyHoldFullLeft = 0.75;
     state.spicyAlertLeft = 2.6;
     engine.heat = 100;
-    audio.playSpicyPuff();
-    engine.triggerSpicyPuff();
+    const now = performance.now();
+    if (now - state.lastSpicyPuffMs >= 4000) {
+      state.lastSpicyPuffMs = now;
+      audio.playSpicyPuff();
+      engine.triggerSpicyPuff();
+    }
   }
-}
-
-function nudgeOverheatPrompt() {
-  state.spicyAlertLeft = Math.max(state.spicyAlertLeft, 2.0);
-  const now = performance.now();
-  if (now - state.lastSpicyNudgeMs >= 480) {
-    state.lastSpicyNudgeMs = now;
-    engine.addSfxPopup(
-      "🥵 油辣爆表!",
-      252,
-      366,
-      "#ff8a5b",
-      24,
-      state.colaCharges > 0 ? "快长按右下冰可乐!" : "吃冰糖山楂/麻酱缓辣!",
-      1.1
-    );
-  }
-  syncUi();
 }
 
 function executeDishBite(clientX, clientY, { bonusMult = 1, customWord = null, autoTarget = false, skipAudio = false, forcePerfect = null } = {}) {
   if (state.phase !== "playing" && state.phase !== "ready") return null;
-  if (state.spicyLockLeft > 0) {
-    nudgeOverheatPrompt();
-    return null;
-  }
   if (engine.cameraMode !== "closeup" || engine.activeDishIndex < 0) return null;
 
   ensureStartedOnFirstInput();
@@ -995,7 +977,8 @@ function triggerIcedColaFever() {
   const superThreshold = GAME_CONFIG.superFeverThreshold ?? 72;
   const isSuper = state.heat >= superThreshold;
   state.heat = 0;
-  state.spicyLockLeft = 0;
+  state.spicyAlertLeft = 0;
+  state.spicyHoldFullLeft = 0;
   engine.heat = 0;
 
   state.feverLeft = (GAME_CONFIG.feverDurationSeconds ?? 6) + (isSuper ? 1.5 : 0);
@@ -1050,10 +1033,6 @@ canvas.addEventListener("pointerdown", (e) => {
 
   // Close-Up View: dispatch by dish's dedicated jq gesture mode!
   if (engine.cameraMode === "closeup") {
-    if (state.spicyLockLeft > 0) {
-      nudgeOverheatPrompt();
-      return;
-    }
     const dish = sessionDishes[engine.activeDishIndex];
     if (!dish) return;
 
@@ -1611,9 +1590,6 @@ function tick(now) {
     state.elapsed += dt;
     if (!state.clearedOverlay) {
       state.timeLeft = Math.max(0, state.timeLeft - dt);
-    }
-    if (state.spicyLockLeft > 0) {
-      state.spicyLockLeft = Math.max(0, state.spicyLockLeft - dt);
     }
     if (state.spicyAlertLeft > 0) {
       state.spicyAlertLeft = Math.max(0, state.spicyAlertLeft - dt);
