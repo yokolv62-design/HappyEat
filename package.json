@@ -1,6 +1,6 @@
 {
   "name": "happyeat",
-  "version": "1.0.0",
+  "version": "2.0.0-dev.0",
   "private": true,
   "type": "module",
   "description": "快乐解馋（HappyEat）：深夜美食微距吃播解压小游戏",
