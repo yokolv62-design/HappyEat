@@ -1,0 +1,11 @@
+#!/bin/sh
+# Automatically tag commits on main (vX.Y.Z) and dev (vX.Y.Z-dev.N).
+# Bypass with: SKIP_AUTO_TAG=1 git commit -m "..."
+
+if [ "${SKIP_AUTO_TAG:-0}" = "1" ]; then
+  exit 0
+fi
+
+if command -v node >/dev/null 2>&1 && [ -f "scripts/version-tag.mjs" ]; then
+  node scripts/version-tag.mjs auto || echo "[post-commit] Warning: version-tag auto skipped"
+fi

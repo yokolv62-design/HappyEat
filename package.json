@@ -1,0 +1,14 @@
+{
+  "name": "happyeat",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "快乐解馋（HappyEat）：深夜美食微距吃播解压小游戏",
+  "scripts": {
+    "dev": "python3 -m http.server 8765 --bind 127.0.0.1",
+    "build": "node scripts/build.mjs",
+    "tag:auto": "node scripts/version-tag.mjs auto",
+    "tag:release": "node scripts/version-tag.mjs release",
+    "hooks:install": "git config core.hooksPath .githooks && chmod +x .githooks/post-commit"
+  }
+}
